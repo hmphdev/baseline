@@ -6,8 +6,8 @@ public final class Theme
 	private Theme()
 	{}
 	
-	public static final int ACCENT = 0xFF6EA8FE;
-	public static final int ACCENT_LIGHT = 0xFFA9CBFF;
+	public static final int ACCENT = 0xFF8B7CFF;
+	public static final int ACCENT_LIGHT = 0xFFBDB4FF;
 	public static final int TEXT = 0xFFECEEF2;
 	public static final int TEXT_MID = 0xFFB3BAC6;
 	public static final int TEXT_DIM = 0xFF7C8594;

@@ -2,7 +2,7 @@
 # (client icon, Discord server, Discord bot, wordmark) stays identical.
 INK = "#ECEEF2"      # off-white mark
 NIGHT = "#0E1014"    # near-black field
-ACCENT = "#6EA8FE"   # the one color: the baseline itself
+ACCENT = "#8B7CFF"   # the one color: the baseline itself
 S = 40               # stroke weight on the 512 grid
 
 def glyph(ink, accent, dx=0, dy=0, run=300):
