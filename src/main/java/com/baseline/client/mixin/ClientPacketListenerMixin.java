@@ -32,9 +32,18 @@ abstract class ClientPacketListenerMixin
 		CallbackInfo ci)
 	{
 		Minecraft mc = Minecraft.getInstance();
-		if(mc.isSameThread() && mc.player != null
-			&& Compat.motionEntityId(packet) == mc.player.getId())
+		if(!mc.isSameThread() || mc.player == null || mc.level == null)
+			return;
+		int id = Compat.motionEntityId(packet);
+		if(id == mc.player.getId())
 			Baseline.events().post(
 				new Events.Knockback(mc.player.getDeltaMovement()));
+		else
+		{
+			var e = mc.level.getEntity(id);
+			if(e != null)
+				Baseline.events().post(
+					new Events.EntityMotion(e, e.getDeltaMovement()));
+		}
 	}
 }

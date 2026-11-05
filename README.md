@@ -16,6 +16,12 @@ re-cast every placement after your next movement packet; "Movement-safe" does
 the same cast first, from where you will be, and skips clicks that would miss
 or be out of reach.
 
+Webs are timed for when they land, not when you click: other players are
+drawn 3 ticks behind the server (measured), the click needs your ping to
+arrive, and the server places it a tick later. WebAura only fires when the
+target's path, walked with block collision, puts it in the cell at that
+moment, so it never webs the spot someone just left.
+
 Head webbing works the same way: hit someone towards a wall, then look at
 the wall beside their head (never through them, the click is still your
 real crosshair). For a target you just hit, WebAura follows the knockback
@@ -96,7 +102,9 @@ the modules end to end:
   sideways push would break (and shows that same click failing the re-cast
   when Movement-safe is off); head web: a husk hit into a wall, the player
   aims at the wall beside its head, and the web lands in the cell it gets
-  pinned in before it lands (nothing is placed without the hit).
+  pinned in before it lands (nothing is placed without the hit); arrival
+  time: no web behind a target walking out of the cell, a web that lands on
+  one walking in; a target raised half a block counts two layers up.
 - AntiWeb: an opponent's head web is broken with the sword and the slot
   switches back; your own head web (a real right-click) is left alone, and
   is broken once "Skip own webs" is off; a web an opponent puts back where

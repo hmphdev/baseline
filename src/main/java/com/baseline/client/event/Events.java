@@ -55,4 +55,9 @@ public final class Events
 
 	public record Knockback(Vec3 motion)
 	{}
+
+	/** The server set another entity's velocity (e.g. knockback from a hit). */
+	public record EntityMotion(net.minecraft.world.entity.Entity entity,
+		Vec3 motion)
+	{}
 }

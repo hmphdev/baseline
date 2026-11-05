@@ -226,7 +226,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 			log("==== SUMMARY ====");
 			results.forEach(BaselineClientTest::log);
 			ctx.runOnClient(mc -> mc.disconnectWithProgressScreen());
-			ctx.waitTicks(20);
+			// the test framework requires ending on the title screen
+			ctx.waitFor(mc -> mc.level == null, 400);
+			ctx.setScreen(() -> new net.minecraft.client.gui.screens.TitleScreen());
+			ctx.waitTicks(5);
 			try
 			{
 				rcon.close();
@@ -585,6 +588,176 @@ public final class BaselineClientTest implements FabricClientGameTest
 	{}
 
 	/**
+	 * @param placed  a web went down
+	 * @param inCell  when the web first existed on the server, the target
+	 *                was in (or touching) the webbed cell
+	 */
+	private record Moving(boolean placed, boolean inCell, int tick)
+	{}
+
+	/** Moves the test zombie {@code dz} blocks along z (server side). */
+	private void stepZombie(double dz)
+	{
+		if(rcon != null)
+			cmd("execute as @e[type=zombie] at @s run tp @s ~ ~ ~" + dz);
+		else
+			server.runOnServer(s -> {
+				for(var level : s.getAllLevels())
+					for(Entity e : level.getAllEntities())
+						if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie z
+							&& z.isAlive())
+							z.setPos(z.getX(), z.getY(), z.getZ() + dz);
+			});
+	}
+
+	/**
+	 * A zombie walks along z at {@code speed} blocks/tick while the
+	 * crosshair rests on the floor cell (0,-60,3). Does WebAura web it, and
+	 * is the zombie really in that cell when the web appears?
+	 */
+	private Moving movingWeb(double startZ, double speed)
+	{
+		return movingWeb(startZ, speed, 6);
+	}
+
+	/** @param warm ticks of walking before WebAura is on (a running start) */
+	private Moving movingWeb(double startZ, double speed, int warm)
+	{
+		arena("diamond_sword", "cobweb");
+		cmd("fill -3 -60 -3 3 -57 12 air");
+		cmd("summon zombie 0.5 -60 " + startZ
+			+ " {NoAI:1b,Rotation:[180f,0f],PersistenceRequired:1b}");
+		cmd("tp @a 0.5 -60 0.5 0 30.05");
+		ctx.waitTicks(5);
+		for(int i = 0; i < warm; i++)
+		{
+			stepZombie(speed);
+			ctx.waitTick();
+		}
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(TBot.class).setEnabled(false);
+			Baseline.modules().get(AttributeSwap.class).setEnabled(false);
+			WebAura w = Baseline.modules().get(WebAura.class);
+			set(w, "Movement-safe", true);
+			w.setEnabled(true);
+		});
+		BlockPos cell = new BlockPos(0, -60, 3);
+		AABB cellBox = new AABB(cell);
+		boolean placed = false, inCell = false;
+		int at = -1;
+		for(int i = 0; i < 40 && !placed; i++)
+		{
+			stepZombie(speed);
+			ctx.waitTick();
+			if(rcon == null && System.getenv("BASELINE_LAGLOG") != null)
+			{
+				double cz = ctx.computeOnClient(mc -> {
+					for(Entity e : mc.level.entitiesForRendering())
+						if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie z
+							&& z.isAlive())
+							return z.getZ();
+					return 0.0;
+				});
+				double sz = server.computeOnServer(s -> {
+					for(var level : s.getAllLevels())
+						for(Entity e : level.getAllEntities())
+							if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie z
+							&& z.isAlive())
+								return z.getZ();
+					return 0.0;
+				});
+				log(String.format("lag tick %d client %.3f server %.3f lagTicks %.2f",
+					i, cz, sz, (sz - cz) / speed));
+			}
+			placed = rcon != null
+				? ctx.computeOnClient(mc -> mc.level.getBlockState(cell)
+					.is(Blocks.COBWEB))
+				: server.computeOnServer(s -> s.getPlayerList().getPlayers()
+					.get(0).level().getBlockState(cell).is(Blocks.COBWEB));
+			if(placed)
+				at = i;
+		}
+		for(int k = 0; placed && k < 4 && !inCell; k++)
+		{
+			if(k > 0)
+			{
+				stepZombie(speed);
+				ctx.waitTick();
+			}
+			{
+				inCell = rcon != null
+					? ctx.computeOnClient(mc -> {
+						for(Entity e : mc.level.entitiesForRendering())
+							if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie z
+							&& z.isAlive())
+								return z.getBoundingBox().inflate(0.3)
+									.intersects(cellBox);
+						return false;
+					})
+					: server.computeOnServer(s -> {
+						for(var level : s.getAllLevels())
+							for(Entity e : level.getAllEntities())
+								if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie z
+							&& z.isAlive())
+									return z.getBoundingBox().intersects(cellBox);
+						return false;
+					});
+			}
+		}
+		ctx.waitTicks(4);
+		ctx.runOnClient(mc -> Baseline.modules().get(WebAura.class)
+			.setEnabled(false));
+		return new Moving(placed, inCell, at);
+	}
+
+	/**
+	 * A husk standing on a bottom slab (raised half a block) has its head in
+	 * the second layer above its feet. Aim at that cell: it must count.
+	 */
+	private boolean raisedHeadWeb()
+	{
+		arena("diamond_sword", "cobweb");
+		cmd("fill -3 -60 -3 3 -56 12 air");
+		cmd("setblock 0 -60 3 smooth_stone_slab[type=bottom]");
+		cmd("fill -1 -60 4 1 -56 4 stone");
+		cmd("summon husk 0.5 -59.5 3.5 {NoAI:1b,Rotation:[180f,0f],"
+			+ "PersistenceRequired:1b}");
+		cmd("tp @a 0.5 -60 0.5 0 0");
+		ctx.waitTicks(5);
+		// the wall's face beside the husk's head, two layers above its feet
+		ctx.runOnClient(mc -> lookAt(mc.player, new Vec3(0.78, -57.2, 4.0)));
+		ctx.waitTick();
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(TBot.class).setEnabled(false);
+			Baseline.modules().get(AttributeSwap.class).setEnabled(false);
+			WebAura w = Baseline.modules().get(WebAura.class);
+			set(w, "Movement-safe", true);
+			w.setEnabled(true);
+		});
+		BlockPos cell = new BlockPos(0, -58, 3);
+		boolean placed = false;
+		for(int i = 0; i < 20 && !placed; i++)
+		{
+			ctx.runOnClient(mc -> lookAt(mc.player, new Vec3(0.78, -57.2, 4.0)));
+			ctx.waitTick();
+			placed = countWebsAt(cell);
+		}
+		ctx.runOnClient(mc -> Baseline.modules().get(WebAura.class)
+			.setEnabled(false));
+		cmd("fill -3 -60 -3 3 -56 12 air");
+		return placed;
+	}
+
+	private boolean countWebsAt(BlockPos cell)
+	{
+		return rcon != null
+			? ctx.computeOnClient(mc -> mc.level.getBlockState(cell)
+				.is(Blocks.COBWEB))
+			: server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0)
+				.level().getBlockState(cell).is(Blocks.COBWEB));
+	}
+
+	/**
 	 * A zombie stands partly in the cell under our crosshair. With yaw 0 and
 	 * the given pitch, the crosshair hits the floor at about (0.5, z).
 	 */
@@ -741,6 +914,29 @@ public final class BaselineClientTest implements FabricClientGameTest
 			movingUnsafe.placed() && !movingUnsafe.serverRecheck()
 				&& !movingSafe.placed(),
 			"unsafe " + movingUnsafe + " safe " + movingSafe);
+
+		// arrival time: a zombie leaving the aimed cell is not webbed behind
+		// it; one walking in is webbed, and is in the cell when it lands
+		// leaving: drawn still covering the cell when WebAura turns on, but
+		// gone from it on the server by the time a web could land
+		Moving leaving = movingWeb(3.3, 0.3);
+		Moving arriving = movingWeb(7.5, -0.15);
+		if(rcon != null)
+			log("WebAura moving targets: leaving " + leaving + " arriving "
+				+ arriving);
+		else
+			pass("WebAura: arrival time (no web behind a target walking away,"
+				+ " web lands on one walking in)",
+				!leaving.placed() && arriving.placed() && arriving.inCell(),
+				"leaving " + leaving + " arriving " + arriving);
+		boolean raised = raisedHeadWeb();
+		pass("WebAura: a raised target's head counts two layers up", raised,
+			"placed " + raised);
+		pass("WebAura: web lead time grows with ping",
+			WebAura.leadTicks(0) == 4 && WebAura.leadTicks(150) == 7
+				&& WebAura.leadTicks(2000) == 14,
+			WebAura.leadTicks(0) + "/" + WebAura.leadTicks(150) + "/"
+				+ WebAura.leadTicks(2000));
 
 		HeadWeb idle = headWeb(false);
 		HeadWeb pinned = headWeb(true);

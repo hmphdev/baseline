@@ -3,6 +3,7 @@ package com.baseline.client.modules;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.baseline.client.Baseline;
+import com.baseline.client.combat.Reach;
 import com.baseline.client.combat.TargetFilter;
 import com.baseline.client.combat.TickActions;
 import com.baseline.client.compat.Compat;
@@ -116,7 +117,9 @@ public final class WebAura extends Module
 		listen(Events.BeforeAttack.class, e -> {
 			hitId = e.target().getId();
 			hitTick = tick;
+			kbMotion = null;
 		});
+		listen(Events.EntityMotion.class, this::onEntityMotion);
 	}
 
 	@Override
@@ -224,12 +227,34 @@ public final class WebAura extends Module
 	// ------------------------------------------------------------ targets
 
 	/**
+	 * Other entities are drawn this many ticks behind their newest server
+	 * position: vanilla interpolates living entities over 3 ticks (measured
+	 * in the gametests: a mob moving every tick is drawn exactly 3 ticks of
+	 * movement behind the server).
+	 */
+	static final int INTERP_LAG = 3;
+
+	/**
+	 * Ticks from now until our web exists on the server, measured against
+	 * where we see the target: what we see is half a round trip plus the
+	 * interpolation old, our click needs the other half to arrive, and the
+	 * server places it in its next tick.
+	 */
+	public static int leadTicks(int pingMs)
+	{
+		return INTERP_LAG + 1 + Math.min(10, (pingMs + 49) / 50);
+	}
+
+	/**
 	 * Runs only once the crosshair is on a placeable block with a web in
-	 * the hotbar, and allocates nothing per entity except the short knockback
-	 * walk for the one target you just hit.
+	 * the hotbar. Any web placed now lands {@link #leadTicks} from now, so
+	 * the cell must hold the target at that moment (or just after: a web in
+	 * their path catches them as they walk in). A cell they will already
+	 * have left does not count.
 	 */
 	private boolean trapsTarget(LocalPlayer p, BlockPos cell)
 	{
+		int lead = leadTicks(Reach.pingMs());
 		AABB area = p.getBoundingBox().inflate(12);
 		for(Entity e : mc.level.getEntities(p, area))
 		{
@@ -238,7 +263,7 @@ public final class WebAura extends Module
 			boolean knocked = knocked(e);
 			if(groundOnly.on() && !knocked && !standing(e))
 				continue;
-			if(inTargetCells(e, cell) || knocked && pinnedIn(e, cell))
+			if(knocked ? pinnedIn(e, cell, lead) : inPath(e, cell, lead))
 				return true;
 		}
 		return false;
@@ -254,34 +279,51 @@ public final class WebAura extends Module
 			|| !mc.level.noCollision(e.getBoundingBox().move(0, -0.05, 0));
 	}
 
-	/** The cells the target stands in, and walks into over the next ticks. */
-	private boolean inTargetCells(Entity e, BlockPos cell)
+	/**
+	 * Follows the target's current walking velocity, stopped by blocks
+	 * like vanilla movement, and checks the cells it covers from one tick
+	 * before the web lands until "Ticks to predict" after.
+	 */
+	private boolean inPath(Entity e, BlockPos cell, int lead)
 	{
+		double vx = e.getX() - e.xo, vz = e.getZ() - e.zo;
 		AABB box = e.getBoundingBox();
-		if(covers(box, 0, 0, cell))
-			return true;
-		if(!predict.on())
-			return false;
-		double vx = e.getX() - e.xo;
-		double vz = e.getZ() - e.zo;
-		for(int t = 1; t <= predictTicks.intValue(); t++)
-			if(covers(box, vx * t, vz * t, cell))
+		int from = Math.max(0, lead - 1);
+		int to = lead + (predict.on() ? predictTicks.intValue() : 1);
+		if(vx * vx + vz * vz < 1e-6)
+			return covers(box, cell);
+		Vec3 step = new Vec3(vx, 0, vz);
+		for(int t = 0; t <= to; t++)
+		{
+			if(t >= from && covers(box, cell))
 				return true;
+			Vec3 moved = Entity.collideBoundingBox(e, step, box, mc.level,
+				java.util.List.of());
+			if(moved.horizontalDistanceSqr() < 1e-8)
+				return t < from ? covers(box, cell) : false;
+			box = box.move(moved);
+		}
 		return false;
 	}
 
-	/** Feet layer (and the layer above) of {@code box} moved by dx/dz. */
-	private boolean covers(AABB box, double dx, double dz, BlockPos cell)
+	/**
+	 * Is {@code cell} one the box is in, on a layer this module webs? The
+	 * feet layer is the one the box stands in; head layers are every layer
+	 * above it up to the top of the box (a raised or jumping target's head
+	 * can be two layers up).
+	 */
+	private boolean covers(AABB box, BlockPos cell)
 	{
 		int feetY = Mth.floor(box.minY + 0.01);
+		int topY = Mth.floor(box.maxY - 1e-4);
 		int y = cell.getY();
-		if(!(feet.on() && y == feetY || head.on() && y == feetY + 1))
+		boolean layer = y == feetY ? feet.on()
+			: y > feetY && y <= topY && head.on();
+		if(!layer)
 			return false;
 		int x = cell.getX(), z = cell.getZ();
-		return x >= Mth.floor(box.minX + dx)
-			&& x <= Mth.floor(box.maxX + dx - 1e-4)
-			&& z >= Mth.floor(box.minZ + dz)
-			&& z <= Mth.floor(box.maxZ + dz - 1e-4);
+		return x >= Mth.floor(box.minX) && x <= Mth.floor(box.maxX - 1e-4)
+			&& z >= Mth.floor(box.minZ) && z <= Mth.floor(box.maxZ - 1e-4);
 	}
 
 	private boolean knocked(Entity e)
@@ -290,19 +332,49 @@ public final class WebAura extends Module
 			&& tick - hitTick <= HIT_WINDOW;
 	}
 
-	/**
-	 * Follows a knocked-back target with vanilla block collision and air
-	 * drag until it stops: is {@code cell} where it runs into a wall, or
-	 * where it comes to rest?
-	 */
-	private boolean pinnedIn(Entity e, BlockPos cell)
+	/** The knockback the server gave the target we hit, and when it came. */
+	private Vec3 kbMotion;
+	private long kbTick;
+
+	private void onEntityMotion(Events.EntityMotion m)
 	{
-		Vec3 v = e.getDeltaMovement();
-		double sx = e.getX() - e.xo, sz = e.getZ() - e.zo;
-		if(v.horizontalDistanceSqr() < sx * sx + sz * sz)
-			v = new Vec3(sx, v.y, sz);
+		if(m.entity().getId() != hitId)
+			return;
+		kbMotion = m.motion();
+		kbTick = tick;
+	}
+
+	/**
+	 * The target's velocity where we see it now. The client never runs
+	 * physics for other entities, so their stored velocity stays at the
+	 * last knockback forever. Age that knockback instead, with vanilla air
+	 * drag and gravity, by the ticks since it arrived minus the
+	 * interpolation lag (what we see is that much older).
+	 */
+	private Vec3 knockedVelocity(Entity e)
+	{
+		Vec3 seen = new Vec3(e.getX() - e.xo, e.getY() - e.yo,
+			e.getZ() - e.zo);
+		if(kbMotion == null || tick - kbTick > HIT_WINDOW)
+			return seen;
+		Vec3 v = kbMotion;
+		for(long k = tick - kbTick - INTERP_LAG; k > 0; k--)
+			v = new Vec3(v.x * 0.91, (v.y - 0.08) * 0.98, v.z * 0.91);
+		return v;
+	}
+
+	/**
+	 * Follows a knocked-back target with vanilla block collision, air and
+	 * ground drag and gravity until it stops: is {@code cell} where it runs
+	 * into a wall, or where it comes to rest, at or after the moment the
+	 * web lands?
+	 */
+	private boolean pinnedIn(Entity e, BlockPos cell, int lead)
+	{
+		Vec3 v = knockedVelocity(e);
 		AABB box = e.getBoundingBox();
-		for(int t = 0; t < 20; t++)
+		int from = Math.max(0, lead - 1);
+		for(int t = 1; t <= 20; t++)
 		{
 			Vec3 moved = Entity.collideBoundingBox(e, v, box, mc.level,
 				java.util.List.of());
@@ -310,7 +382,11 @@ public final class WebAura extends Module
 			boolean wallX = Math.abs(moved.x - v.x) > 1e-5;
 			boolean wallZ = Math.abs(moved.z - v.z) > 1e-5;
 			boolean ground = v.y < 0 && Math.abs(moved.y - v.y) > 1e-5;
-			if((wallX || wallZ) && covers(box, 0, 0, cell))
+			// pinned against a wall: it stays there, so a later web still
+			// catches it; anywhere else it must be there when the web lands
+			if((wallX || wallZ) && covers(box, cell))
+				return true;
+			if(t >= from && t <= from + 2 && covers(box, cell))
 				return true;
 			double drag = ground ? 0.546 : 0.91;
 			v = new Vec3(wallX ? 0 : v.x * drag,
@@ -318,12 +394,12 @@ public final class WebAura extends Module
 			if(ground && v.horizontalDistanceSqr() < 1e-5)
 				break;
 		}
-		return covers(box, 0, 0, cell);
+		return covers(box, cell);
 	}
 
 	private static AABB selfArea(LocalPlayer p)
 	{
-		return p.getBoundingBox().expandTowards(p.getDeltaMovement())
+		return p.getBoundingBox().expandTowards(p.getDeltaMovement().scale(2))
 			.inflate(0.05);
 	}
 
