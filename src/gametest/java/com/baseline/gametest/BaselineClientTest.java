@@ -763,6 +763,16 @@ public final class BaselineClientTest implements FabricClientGameTest
 	 */
 	private Unwebbed antiWeb(boolean own, boolean skipOwn)
 	{
+		return antiWeb(own, skipOwn, false);
+	}
+
+	/**
+	 * @param replaced after our web is placed, it is broken and an
+	 *                 opponent puts a new one in the same spot a few ticks
+	 *                 later (inside any "recently placed" grace window)
+	 */
+	private Unwebbed antiWeb(boolean own, boolean skipOwn, boolean replaced)
+	{
 		if(own)
 			arena("cobweb", "diamond_sword", "stick");
 		else
@@ -781,6 +791,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 			});
 		}else
 			cmd("setblock 0 -59 0 cobweb");
+		if(replaced)
+		{
+			ctx.waitTicks(3);
+			cmd("setblock 0 -59 0 air");
+			ctx.waitTicks(2);
+			cmd("setblock 0 -59 0 cobweb");
+		}
 		ctx.waitTicks(3);
 		BlockPos head = new BlockPos(0, -59, 0);
 		boolean placed = rcon != null
@@ -840,6 +857,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 			!own.broken() && own.finalSlot() == 0 && !own.keyStuck()
 				&& ownOff.broken(),
 			"skip " + own + " no-skip " + ownOff);
+
+		Unwebbed swapped = antiWeb(true, true, true);
+		pass("AntiWeb: a web put back where yours broke is not yours",
+			swapped.broken() && !swapped.keyStuck(), swapped.toString());
 	}
 
 	/** Outcome of one head-web scenario. */
@@ -1059,6 +1080,23 @@ public final class BaselineClientTest implements FabricClientGameTest
 			&& Math.abs(probe[2] - probe[5]) < 1.5 && probe[3] > probe[1] + 5;
 		pass("ESP: world points project onto the screen correctly",
 			centered, java.util.Arrays.toString(probe));
+
+		// melee range: a box reaching from behind the camera to in front of
+		// it straddles the near plane; it must still frame, around the
+		// crosshair, not vanish
+		float[] near = ctx.computeOnClient(mc -> {
+			double x = View.camX(), y = View.camY(), z = View.camZ();
+			float[] r = new float[4];
+			boolean ok = View.frame(new AABB(x - 0.3, y - 1.6, z - 0.4,
+				x + 0.3, y + 0.2, z + 0.6), r);
+			return new float[]{ok ? 1 : 0, r[0], r[1], r[2], r[3],
+				mc.getWindow().getGuiScaledWidth() / 2f,
+				mc.getWindow().getGuiScaledHeight() / 2f};
+		});
+		boolean framed = near[0] == 1 && near[1] < near[5] && near[3] > near[5]
+			&& near[2] < near[6] && near[4] > near[6];
+		pass("ESP: a box straddling the camera (melee range) still frames",
+			framed, java.util.Arrays.toString(near));
 
 		boolean[] glow = ctx.computeOnClient(mc -> {
 			Husk h = husk(mc.level);

@@ -19,6 +19,9 @@ import net.minecraft.world.phys.AABB;
  */
 public final class EspHud
 {
+	private static final Comparator<EspTarget> FAR_FIRST =
+		Comparator.comparingDouble(EspTarget::distSq).reversed();
+	
 	private final Minecraft mc = Minecraft.getInstance();
 	private final List<EspTarget> targets = new ArrayList<>();
 	private final float[] rect = new float[4];
@@ -47,10 +50,7 @@ public final class EspHud
 		if(targets.isEmpty())
 			return;
 		
-		double cx = View.camX(), cy = View.camY(), cz = View.camZ();
-		targets.sort(Comparator.comparingDouble(
-			(EspTarget t) -> t.box().getCenter().distanceToSqr(cx, cy, cz))
-			.reversed());
+		targets.sort(FAR_FIRST);
 		
 		// one screen pixel, two on big GUI scales
 		double scale = mc.getWindow().getGuiScale();
@@ -68,8 +68,8 @@ public final class EspHud
 		
 		if(t.tracer())
 		{
-			var center = box.getCenter();
-			if(View.project(center.x, center.y, center.z, point))
+			if(View.project((box.minX + box.maxX) / 2,
+				(box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2, point))
 				c.line(screenW / 2f, screenH / 2f, point[0], point[1],
 					tracerWidth, Theme.alpha(t.color(), 0xD0));
 		}

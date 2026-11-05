@@ -99,11 +99,13 @@ the modules end to end:
   pinned in before it lands (nothing is placed without the hit).
 - AntiWeb: an opponent's head web is broken with the sword and the slot
   switches back; your own head web (a real right-click) is left alone, and
-  is broken once "Skip own webs" is off.
+  is broken once "Skip own webs" is off; a web an opponent puts back where
+  yours just broke is treated as theirs.
 - Paper mode: no swap to another item type in the attack tick, but a
   same-type Sharpness swap still lands the boosted hit.
 - ESP: a point straight ahead projects onto the crosshair (and one to the
-  right lands right of it); ChestESP finds a chest, a double chest (one
+  right lands right of it); a box straddling the camera (melee range) is
+  clipped, not dropped; ChestESP finds a chest, a double chest (one
   box) and an ender chest; MobESP's glow outlines a hostile in red and
   stops when disabled.
 - Screenshots of the GUI, HUD and ESP.

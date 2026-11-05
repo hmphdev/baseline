@@ -81,7 +81,9 @@ public final class ChestESP extends EspModule
 	private final Toggle fill = add(new Toggle("Fill",
 		"Tint the inside of each box.", true));
 	private final Slider range = add(new Slider("Range",
-		"Furthest block to show, in blocks.", 96, 16, 256, 16));
+		"Furthest block to show, in blocks. Larger ranges scan more chunks"
+			+ " (slow on phones).",
+		48, 16, 128, 16));
 	
 	private record Found(AABB box, int color)
 	{}
@@ -145,6 +147,8 @@ public final class ChestESP extends EspModule
 		int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4;
 		List<Found> list = new ArrayList<>();
 		var source = mc.level.getChunkSource();
+		double px = mc.player.getX(), py = mc.player.getY(),
+			pz = mc.player.getZ();
 		for(int x = cx - chunks; x <= cx + chunks; x++)
 			for(int z = cz - chunks; z <= cz + chunks; z++)
 			{
@@ -155,8 +159,7 @@ public final class ChestESP extends EspModule
 				for(BlockEntity be : chunk.getBlockEntities().values())
 				{
 					BlockPos pos = be.getBlockPos();
-					if(mc.player.distanceToSqr(
-						net.minecraft.world.phys.Vec3.atCenterOf(pos)) > r * r)
+					if(pos.distToCenterSqr(px, py, pz) > r * r)
 						continue;
 					int color = colorOf(be);
 					if(color < 0)

@@ -83,28 +83,75 @@ public final class View
 		return true;
 	}
 	
+	/** Clip-space w of the near plane used for framing. */
+	private static final float NEAR_W = 0.05f;
+	/** Corners in clip space: x, y, w per corner (render thread only). */
+	private static final float[] CLIP = new float[24];
+	private static final float[] FRONT = new float[8];
+	
 	/**
 	 * Screen rectangle around a world box: out = {minX, minY, maxX, maxY}.
-	 * False if any corner is behind the camera (the box is then too close or
-	 * off-screen to frame sensibly).
+	 * A box that straddles the camera's near plane (a target in melee
+	 * range) is clipped in clip space, not dropped: corners in front are
+	 * projected, and every edge crossing the plane adds the point where it
+	 * crosses. False only when the whole box is behind the camera.
 	 */
 	public static boolean frame(AABB box, float[] out)
 	{
-		float[] p = new float[2];
-		out[0] = out[1] = Float.MAX_VALUE;
-		out[2] = out[3] = -Float.MAX_VALUE;
 		for(int i = 0; i < 8; i++)
 		{
-			double x = (i & 1) == 0 ? box.minX : box.maxX;
-			double y = (i & 2) == 0 ? box.minY : box.maxY;
-			double z = (i & 4) == 0 ? box.minZ : box.maxZ;
-			if(!project(x, y, z, p))
-				return false;
-			out[0] = Math.min(out[0], p[0]);
-			out[1] = Math.min(out[1], p[1]);
-			out[2] = Math.max(out[2], p[0]);
-			out[3] = Math.max(out[3], p[1]);
+			V.set((float)(((i & 1) == 0 ? box.minX : box.maxX) - camX),
+				(float)(((i & 2) == 0 ? box.minY : box.maxY) - camY),
+				(float)(((i & 4) == 0 ? box.minZ : box.maxZ) - camZ), 1f);
+			VIEW_PROJ.transform(V);
+			CLIP[i * 3] = V.x;
+			CLIP[i * 3 + 1] = V.y;
+			CLIP[i * 3 + 2] = V.w;
 		}
+		out[0] = out[1] = Float.MAX_VALUE;
+		out[2] = out[3] = -Float.MAX_VALUE;
+		boolean any = false;
+		for(int i = 0; i < 8; i++)
+			if(CLIP[i * 3 + 2] > NEAR_W)
+			{
+				include(CLIP[i * 3], CLIP[i * 3 + 1], CLIP[i * 3 + 2], out);
+				any = true;
+			}
+		if(!any)
+			return false;
+		// the 12 edges: corner pairs that differ in exactly one axis bit
+		for(int a = 0; a < 8; a++)
+			for(int bit = 1; bit < 8; bit <<= 1)
+			{
+				int b = a | bit;
+				if(b == a)
+					continue;
+				float wa = CLIP[a * 3 + 2], wb = CLIP[b * 3 + 2];
+				if((wa > NEAR_W) == (wb > NEAR_W))
+					continue;
+				float t = (NEAR_W - wa) / (wb - wa);
+				include(CLIP[a * 3] + (CLIP[b * 3] - CLIP[a * 3]) * t,
+					CLIP[a * 3 + 1] + (CLIP[b * 3 + 1] - CLIP[a * 3 + 1]) * t,
+					NEAR_W, out);
+			}
+		// clipped points can land far off-screen: keep the rect sane
+		var window = Minecraft.getInstance().getWindow();
+		int w = window.getGuiScaledWidth(), h = window.getGuiScaledHeight();
+		out[0] = Math.max(out[0], -w);
+		out[1] = Math.max(out[1], -h);
+		out[2] = Math.min(out[2], 2 * w);
+		out[3] = Math.min(out[3], 2 * h);
 		return true;
+	}
+	
+	private static void include(float x, float y, float w, float[] out)
+	{
+		var window = Minecraft.getInstance().getWindow();
+		float sx = (x / w + 1f) * 0.5f * window.getGuiScaledWidth();
+		float sy = (1f - y / w) * 0.5f * window.getGuiScaledHeight();
+		out[0] = Math.min(out[0], sx);
+		out[1] = Math.min(out[1], sy);
+		out[2] = Math.max(out[2], sx);
+		out[3] = Math.max(out[3], sy);
 	}
 }

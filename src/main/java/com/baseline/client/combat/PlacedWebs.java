@@ -27,7 +27,19 @@ public final class PlacedWebs
 	/** Ticks a placement may take to show up before it is forgotten. */
 	private static final int GRACE = 20;
 
-	private static final Map<BlockPos, Long> WEBS = new HashMap<>();
+	/** A placement, and whether its web has been seen standing yet. */
+	private static final class Entry
+	{
+		final long placedAt;
+		boolean seen;
+
+		Entry(long placedAt)
+		{
+			this.placedAt = placedAt;
+		}
+	}
+
+	private static final Map<BlockPos, Entry> WEBS = new HashMap<>();
 	private static Level level;
 	private static long tick;
 
@@ -37,10 +49,15 @@ public final class PlacedWebs
 		bus.subscribe(Events.TickEnd.class, e -> cleanUp());
 	}
 
-	/** Did this client place the web at {@code pos}? */
+	/**
+	 * Did this client place the web standing at {@code pos}? Once our web
+	 * is gone the entry is dropped on the next tick, so a web someone else
+	 * puts back in the same spot is never mistaken for ours.
+	 */
 	public static boolean isOwn(BlockPos pos)
 	{
-		return WEBS.containsKey(pos);
+		return WEBS.containsKey(pos) && level != null
+			&& level.getBlockState(pos).is(Blocks.COBWEB);
 	}
 
 	private static void onUse(Events.UseItemOn e)
@@ -54,7 +71,7 @@ public final class PlacedWebs
 		BlockPlaceContext ctx =
 			new BlockPlaceContext(mc.player, e.hand(), stack, e.hit());
 		if(ctx.canPlace())
-			WEBS.put(ctx.getClickedPos().immutable(), tick);
+			WEBS.put(ctx.getClickedPos().immutable(), new Entry(tick));
 	}
 
 	private static void cleanUp()
@@ -68,7 +85,15 @@ public final class PlacedWebs
 		}
 		if(level == null || WEBS.isEmpty())
 			return;
-		WEBS.entrySet().removeIf(en -> tick - en.getValue() > GRACE
-			&& !level.getBlockState(en.getKey()).is(Blocks.COBWEB));
+		WEBS.entrySet().removeIf(en -> {
+			Entry e = en.getValue();
+			if(level.getBlockState(en.getKey()).is(Blocks.COBWEB))
+			{
+				e.seen = true;
+				return false;
+			}
+			// ours broke, or it never showed up (placement rejected)
+			return e.seen || tick - e.placedAt > GRACE;
+		});
 	}
 }
