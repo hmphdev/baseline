@@ -6,10 +6,12 @@ import java.util.Random;
 
 import com.baseline.client.Baseline;
 import com.baseline.client.combat.AttackAssist;
+import com.baseline.client.combat.AutoAttacker;
 import com.baseline.client.combat.Descent;
 import com.baseline.client.combat.HitValue;
 import com.baseline.client.combat.Reach;
 import com.baseline.client.combat.TargetFilter;
+import com.baseline.client.combat.WeaponGate;
 import com.baseline.client.combat.Weapons;
 import com.baseline.client.combat.Weapons.Kind;
 import com.baseline.client.compat.Compat;
@@ -34,7 +36,7 @@ import net.minecraft.world.phys.EntityHitResult;
  * Trigger bot: attacks whatever valid entity is under the crosshair. Aiming
  * stays fully manual; this only decides when to click.
  */
-public final class TBot extends Module
+public final class TBot extends Module implements AutoAttacker
 {
 	private enum Targets
 	{
@@ -136,7 +138,10 @@ public final class TBot extends Module
 		"Highest click rate.", 11, 1, 20, 0.5))
 		.visibleWhen(() -> timing.is(Timing.CPS));
 	private final Slider jitter = add(new Slider("Jitter",
-		"Random extra delay before each hit.", 40, 0, 300, 10).unit("ms"));
+		"Randomizes hit timing. CPS: +- this much around each click."
+			+ " Cooldown: up to this much extra after the charge is full"
+			+ " (hitting earlier would waste the charge).",
+		40, 0, 300, 10).unit("ms"));
 
 	private final Slider reaction = add(new Slider("Reaction",
 		"Random delay up to this long before the first hit on a new target.",
@@ -172,9 +177,8 @@ public final class TBot extends Module
 	private final Toggle simulateClick = add(new Toggle("Simulate click",
 		"Attack through the vanilla click path, as if the mouse was pressed.",
 		false));
-	private final Toggle onlyWithWeapon = add(new Toggle("Only with weapon",
-		"Only attack while holding a sword, axe, mace, spear or trident.",
-		false));
+	private final WeaponGate weapons =
+		new WeaponGate("Only attack while holding one of the checked types.");
 
 	private final TargetFilter filter = new TargetFilter();
 
@@ -206,6 +210,7 @@ public final class TBot extends Module
 	{
 		super("TBot", "Attacks the entity under your crosshair.",
 			Category.COMBAT);
+		weapons.settings().forEach(this::add);
 		filter.settings().forEach(s -> add(s)
 			.visibleWhen(() -> targets.is(Targets.FILTERED)));
 	}
@@ -392,11 +397,7 @@ public final class TBot extends Module
 
 	private boolean weaponAllows(LocalPlayer p)
 	{
-		if(!onlyWithWeapon.on())
-			return true;
-		Kind k = Weapons.kind(p.getMainHandItem());
-		return k == Kind.SWORD || k == Kind.AXE || k == Kind.MACE
-			|| k == Kind.SPEAR || k == Kind.TRIDENT;
+		return weapons.allows(p.getMainHandItem());
 	}
 
 	// -------------------------------------------------------------- timing
@@ -427,8 +428,13 @@ public final class TBot extends Module
 			double lo = Math.min(minCps.value(), maxCps.value());
 			double hi = Math.max(minCps.value(), maxCps.value());
 			double cps = lo + random.nextDouble() * (hi - lo);
-			nextClickNanos =
-				System.nanoTime() + (long)(1e9 / cps) + jitterNanos();
+			long interval = (long)(1e9 / cps);
+			int j = jitter.intValue();
+			long spread = j <= 0 ? 0
+				: (random.nextInt(2 * j + 1) - j) * 1_000_000L;
+			// never closer than one tick, never negative
+			nextClickNanos = System.nanoTime()
+				+ Math.max(50_000_000L, interval + spread);
 		}
 	}
 

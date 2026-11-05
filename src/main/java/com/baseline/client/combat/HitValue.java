@@ -32,6 +32,8 @@ public final class HitValue
 		Weapons.enchant("bane_of_arthropods");
 	private static final ResourceKey<Enchantment> IMPALING =
 		Weapons.enchant("impaling");
+	private static final ResourceKey<Enchantment> SWEEPING_EDGE =
+		Weapons.enchant("sweeping_edge");
 	private static final ResourceKey<Enchantment> FIRE_ASPECT =
 		Weapons.enchant("fire_aspect");
 	private static final ResourceKey<Enchantment> LOOTING =
@@ -51,9 +53,19 @@ public final class HitValue
 	public static final double SMASH_MIN_FALL = 1.5;
 	
 	/** Which kinds of value the caller cares about. */
-	public record Weights(boolean damageEnchants, boolean fireAspect,
-		boolean looting, boolean maceSmash, boolean breach, boolean saver)
-	{}
+	public record Weights(boolean sharpness, boolean smite, boolean bane,
+		boolean impaling, boolean sweeping, boolean fireAspect, boolean looting,
+		boolean maceSmash, boolean density, boolean windBurst, boolean breach,
+		boolean saver)
+	{
+		/** Only what a mace finisher cares about. */
+		public static Weights maceOnly(boolean density, boolean windBurst,
+			boolean breach)
+		{
+			return new Weights(false, false, false, false, false, false, false,
+				true, density, windBurst, breach, false);
+		}
+	}
 	
 	/** Everything about the target/situation the estimate depends on. */
 	public record Situation(boolean living, boolean player, boolean burning,
@@ -90,17 +102,25 @@ public final class HitValue
 		if(stack.isEmpty())
 			return v;
 		
-		if(w.damageEnchants())
+		if(w.sharpness())
 		{
 			int sharp = Weapons.level(stack, SHARPNESS);
 			if(sharp > 0)
 				v += 0.5 * sharp + 0.5;
-			if(s.undead())
-				v += 2.5 * Weapons.level(stack, SMITE);
-			if(s.arthropod())
-				v += 2.5 * Weapons.level(stack, BANE);
-			if(s.aquatic())
-				v += 2.5 * Weapons.level(stack, IMPALING);
+		}
+		if(w.smite() && s.undead())
+			v += 2.5 * Weapons.level(stack, SMITE);
+		if(w.bane() && s.arthropod())
+			v += 2.5 * Weapons.level(stack, BANE);
+		if(w.impaling() && s.aquatic())
+			v += 2.5 * Weapons.level(stack, IMPALING);
+		
+		// sweeps only hurt bystanders, so it's worth less than direct damage
+		if(w.sweeping())
+		{
+			int sweep = Weapons.level(stack, SWEEPING_EDGE);
+			if(sweep > 0)
+				v += 0.5 * s.heldDamage() * sweep / (sweep + 1.0) * 0.3;
 		}
 		
 		// burning for 4s per level at ~1 damage/s, worth less than upfront
@@ -113,12 +133,15 @@ public final class HitValue
 		
 		boolean mace = Weapons.kind(stack) == Weapons.Kind.MACE;
 		double smash = 0;
-		if(w.maceSmash() && mace && s.smashPossible())
+		if(mace && s.smashPossible())
 		{
-			smash = smashDamage(s.fall());
-			smash += 0.5 * Weapons.level(stack, DENSITY) * s.fall();
+			if(w.maceSmash())
+				smash = smashDamage(s.fall());
+			if(w.density())
+				smash += 0.5 * Weapons.level(stack, DENSITY) * s.fall();
 			// wind burst relaunches us for another dive
-			v += 1.5 * Weapons.level(stack, WIND_BURST);
+			if(w.windBurst())
+				v += 1.5 * Weapons.level(stack, WIND_BURST);
 		}
 		v += smash;
 		

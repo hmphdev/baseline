@@ -4,10 +4,12 @@ import java.util.Random;
 
 import com.baseline.client.Baseline;
 import com.baseline.client.combat.AttackAssist;
+import com.baseline.client.combat.AutoAttacker;
 import com.baseline.client.combat.Descent;
 import com.baseline.client.combat.HitValue;
 import com.baseline.client.combat.Reach;
 import com.baseline.client.combat.ShieldWatch;
+import com.baseline.client.combat.WeaponGate;
 import com.baseline.client.combat.Weapons;
 import com.baseline.client.combat.Weapons.Kind;
 import com.baseline.client.compat.Compat;
@@ -79,7 +81,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 		AXE("Axe", Kind.AXE),
 		MACE("Mace", Kind.MACE),
 		SPEAR("Spear", Kind.SPEAR),
-		TRIDENT("Trident", Kind.TRIDENT);
+		TRIDENT("Trident", Kind.TRIDENT),
+		PICKAXE("Pickaxe", Kind.PICKAXE),
+		SHOVEL("Shovel", Kind.SHOVEL),
+		HOE("Hoe", Kind.HOE);
 
 		private final String label;
 		private final Kind kind;
@@ -151,9 +156,18 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final Toggle maceDive = add(new Toggle("Mace on dive",
 		"While falling far enough to smash, hit with the best mace.", true))
 		.visibleWhen(this::smart);
+	private final Toggle density = add(new Toggle("Density",
+		"Value Density maces by fall height.", true))
+		.visibleWhen(() -> smart() && maceDive.on());
+	private final Toggle windBurst = add(new Toggle("Wind Burst",
+		"Value Wind Burst maces (relaunch for another dive).", true))
+		.visibleWhen(() -> smart() && maceDive.on());
 	private final Toggle spearReach = add(new Toggle("Spear reach",
 		"Use a spear when the target is beyond normal reach.", true))
 		.visibleWhen(this::smart);
+	private final Toggle excludeLunge = add(new Toggle("Exclude Lunge",
+		"Never use Lunge spears for reach (keeps them for travel).", true))
+		.visibleWhen(() -> smart() && spearReach.on());
 	private final Toggle spearDive = add(new Toggle("Spear dive",
 		"Falling with a spear at long range: aim with the spear, hit with"
 			+ " the mace.",
@@ -162,8 +176,18 @@ public final class AttributeSwap extends Module implements AttackAssist
 		"Swap to a Lunge spear when you swing at nothing.", false))
 		.visibleWhen(this::smart);
 
-	private final Toggle damageEnchants = add(new Toggle("Damage enchants",
-		"Value Sharpness, Smite, Bane and Impaling.", true))
+	private final Toggle sharpness = add(new Toggle("Sharpness",
+		"Value Sharpness.", true)).visibleWhen(this::smart);
+	private final Toggle smite = add(new Toggle("Smite",
+		"Value Smite against undead.", true)).visibleWhen(this::smart);
+	private final Toggle bane = add(new Toggle("Bane of Arthropods",
+		"Value Bane of Arthropods against spiders, bees, ...", true))
+		.visibleWhen(this::smart);
+	private final Toggle impaling = add(new Toggle("Impaling",
+		"Value Impaling against aquatic mobs.", true))
+		.visibleWhen(this::smart);
+	private final Toggle sweeping = add(new Toggle("Sweeping Edge",
+		"Slightly value Sweeping Edge (only hurts bystanders).", true))
 		.visibleWhen(this::smart);
 	private final Toggle fireAspect = add(new Toggle("Fire Aspect",
 		"Value Fire Aspect on targets that aren't burning.", true))
@@ -181,9 +205,11 @@ public final class AttributeSwap extends Module implements AttackAssist
 		"Only consider one weapon type when one is in the hotbar.",
 		Prefer.ANY)).visibleWhen(this::smart);
 
-	private final Toggle onlyWithWeapon = add(new Toggle("Only with weapon",
-		"Only swap while holding a sword, axe, mace, spear or trident.",
-		false));
+	private final Toggle onlyWithAttacker = add(new Toggle(
+		"Only with auto-attack",
+		"Only swap while an auto-attacker such as TBot is enabled.", false));
+	private final WeaponGate weapons = new WeaponGate(
+		"Only swap while your weapon is one of the checked types.");
 
 	private static final int AIM_HOLD_TICKS = 4;
 	private static final int AIM_STABLE_TICKS = 2;
@@ -212,6 +238,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 			"Swaps items in the attack tick to combine one item's attributes"
 				+ " with another's effects.",
 			Category.COMBAT);
+		weapons.settings().forEach(this::add);
 	}
 
 	private boolean smart()
@@ -409,7 +436,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 
 		if(spearReach.on() && dist > baseReach)
 		{
-			if(held == Kind.SPEAR)
+			if(held == Kind.SPEAR && !(excludeLunge.on() && Weapons
+				.level(p.getMainHandItem(), Weapons.enchant("lunge")) > 0))
 				return selected();
 			int spear = findSpear(false);
 			if(spear >= 0)
@@ -462,15 +490,17 @@ public final class AttributeSwap extends Module implements AttackAssist
 
 	private HitValue.Weights weights()
 	{
-		return new HitValue.Weights(damageEnchants.on(), fireAspect.on(),
-			looting.on(), maceDive.on(), breach.on(), saver.on());
+		return new HitValue.Weights(sharpness.on(), smite.on(), bane.on(),
+			impaling.on(), sweeping.on(), fireAspect.on(), looting.on(),
+			maceDive.on(), density.on(), windBurst.on(), breach.on(),
+			saver.on());
 	}
 
 	private int bestMace(Entity target)
 	{
 		HitValue.Situation s = HitValue.Situation.of(mc.player, target);
-		HitValue.Weights w = new HitValue.Weights(false, false, false, true,
-			breach.on(), false);
+		HitValue.Weights w =
+			HitValue.Weights.maceOnly(density.on(), windBurst.on(), breach.on());
 		int bestSlot = -1;
 		double best = Double.NEGATIVE_INFINITY;
 		for(int i = 0; i < 9; i++)
@@ -500,10 +530,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 				Weapons.level(stack, Weapons.enchant("lunge")) > 0;
 			if(lunge == wantLunge)
 				return i;
-			if(!wantLunge && fallback < 0)
+			if(!wantLunge && fallback < 0 && !excludeLunge.on())
 				fallback = i;
 		}
-		// for reach, a Lunge spear still beats no spear
+		// for reach, a Lunge spear still beats no spear unless excluded
 		return wantLunge ? -1 : fallback;
 	}
 
@@ -598,14 +628,13 @@ public final class AttributeSwap extends Module implements AttackAssist
 		LocalPlayer p = mc.player;
 		if(p == null || mc.gameMode == null || p.isUsingItem())
 			return false;
-		if(!onlyWithWeapon.on())
-			return true;
-		Kind k = Weapons.kind(p.getMainHandItem());
+		if(onlyWithAttacker.on() && Baseline.modules().all().stream()
+			.noneMatch(m -> m.isEnabled() && m instanceof AutoAttacker))
+			return false;
 		// mid-swap the held item is ours, judge by the original weapon
-		if(swappedSlot >= 0 && originSlot >= 0)
-			k = Weapons.kind(p.getInventory().getItem(originSlot));
-		return k == Kind.SWORD || k == Kind.AXE || k == Kind.MACE
-			|| k == Kind.SPEAR || k == Kind.TRIDENT;
+		ItemStack weapon = swappedSlot >= 0 && originSlot >= 0
+			? p.getInventory().getItem(originSlot) : p.getMainHandItem();
+		return weapons.allows(weapon);
 	}
 
 	private int selected()
