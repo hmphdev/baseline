@@ -13,6 +13,12 @@ public final class Anim
 	private long last = System.nanoTime();
 	private float dt;
 	
+	/** Seconds since the previous frame (capped at 0.1). */
+	public float dt()
+	{
+		return dt;
+	}
+	
 	public void frame()
 	{
 		long now = System.nanoTime();

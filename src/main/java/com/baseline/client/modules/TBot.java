@@ -120,7 +120,7 @@ public final class TBot extends Module implements AutoAttacker
 	private final Slider range = add(new Slider("Range",
 		"Maximum distance to the target's hitbox. Never exceeds your real"
 			+ " reach with the held item.",
-		4.5, 1, 6, 0.05));
+		3.05, 1, 6, 0.05));
 	private final Choice<Targets> targets = add(new Choice<>("Targets",
 		"Filtered: only entities allowed below. Anything: whatever is in the"
 			+ " crosshair except projectiles.",
@@ -141,8 +141,8 @@ public final class TBot extends Module implements AutoAttacker
 	private final Slider jitter = add(new Slider("Jitter",
 		"Randomizes hit timing on a bell curve. CPS: up to +- this much"
 			+ " around each click. Cooldown: up to this much extra after the"
-			+ " charge is full, usually a bit under half (hitting earlier would"
-			+ " waste the charge).",
+			+ " charge is full, in whole ticks (50 ms), so small values mostly"
+			+ " hit on the first full tick.",
 		40, 0, 300, 10).unit("ms"));
 
 	private final Slider reaction = add(new Slider("Reaction",
@@ -197,7 +197,8 @@ public final class TBot extends Module implements AutoAttacker
 	private int reactionTicks;
 
 	private long nextClickNanos;
-	private long readyAtNanos = -1;
+	/** Cooldown mode: extra ticks to wait once charged, -1 = not rolled. */
+	private int readyTicks = -1;
 	private boolean windowRolled;
 
 	private int critHold = -1;
@@ -230,7 +231,7 @@ public final class TBot extends Module implements AutoAttacker
 	{
 		resetTarget();
 		nextClickNanos = 0;
-		readyAtNanos = -1;
+		readyTicks = -1;
 		useCooldown = 0;
 		miningCooldown = 0;
 		listen(Events.InputPhase.class, e -> tick());
@@ -420,19 +421,25 @@ public final class TBot extends Module implements AutoAttacker
 
 		if(p.getAttackStrengthScale(0.5F) * 100 < charge.value())
 		{
-			readyAtNanos = -1;
+			readyTicks = -1;
 			return false;
 		}
-		// charged: add the jitter on top before actually hitting
-		if(readyAtNanos < 0)
-			readyAtNanos = now + jitterNanos();
-		return now >= readyAtNanos;
+		// charged: the jitter on top, in whole ticks (hits only happen on a
+		// tick; a few ms of jitter used to cost a full tick every hit)
+		if(readyTicks < 0)
+			readyTicks = jitterTicks();
+		if(readyTicks > 0)
+		{
+			readyTicks--;
+			return false;
+		}
+		return true;
 	}
 
 	private void restartTimer()
 	{
 		windowRolled = false;
-		readyAtNanos = -1;
+		readyTicks = -1;
 		if(timing.is(Timing.CPS))
 		{
 			double lo = Math.min(minCps.value(), maxCps.value());
@@ -441,15 +448,22 @@ public final class TBot extends Module implements AutoAttacker
 			long interval = (long)(1e9 / cps);
 			long spread =
 				(long)(Gauss.spread(random, jitter.intValue()) * 1_000_000L);
+			// schedule from when this click was due, not from the tick it
+			// landed on: clicks can only land on ticks, so counting from
+			// "now" rounded every interval up (9 CPS came out as 6.7).
+			// After a pause, start fresh.
+			long now = System.nanoTime();
+			long base = nextClickNanos > 0 && now - nextClickNanos < 100_000_000L
+				? nextClickNanos : now;
 			// never closer than one tick, never negative
-			nextClickNanos = System.nanoTime()
-				+ Math.max(50_000_000L, interval + spread);
+			nextClickNanos = base + Math.max(50_000_000L, interval + spread);
 		}
 	}
 
-	private long jitterNanos()
+	/** The cooldown jitter as whole ticks: mostly 0 for small settings. */
+	private int jitterTicks()
 	{
-		return (long)(Gauss.delay(random, jitter.intValue()) * 1_000_000L);
+		return (int)Math.round(Gauss.delay(random, jitter.intValue()) / 50);
 	}
 
 	private int rollTicks(double maxMs)
@@ -552,8 +566,17 @@ public final class TBot extends Module implements AutoAttacker
 
 	// -------------------------------------------------------------- attack
 
+	private int attacks;
+	
+	/** Attacks made since enabled (for tests). */
+	public int attackCount()
+	{
+		return attacks;
+	}
+	
 	private void attack(LocalPlayer p, Entity target)
 	{
+		attacks++;
 		if(simulateClick.on())
 			((MinecraftInvoker)mc).baseline$startAttack();
 		else

@@ -116,6 +116,7 @@ public final class ClickGui extends UiScreen
 				paintPanel(c, cat, list, mx, my, slide);
 		}
 		
+		paintScrollButtons(c, mx, my);
 		paintTooltip(c, mx, my);
 	}
 	
@@ -481,6 +482,14 @@ public final class ClickGui extends UiScreen
 				dragging = r.header();
 				dragDx = (int)mx - pos[0];
 				dragDy = (int)my - pos[1];
+			}else if("scrollUp".equals(r.action()))
+			{
+				holdScroll = 1;
+				return true;
+			}else if("scrollDown".equals(r.action()))
+			{
+				holdScroll = -1;
+				return true;
 			}else if("guikey".equals(r.action()))
 				bindingGuiKey = true;
 			else if("bind".equals(r.action()))
@@ -544,6 +553,7 @@ public final class ClickGui extends UiScreen
 	{
 		dragging = null;
 		activeSlider = null;
+		holdScroll = 0;
 		return super.mouseReleased(e);
 	}
 	
@@ -559,6 +569,13 @@ public final class ClickGui extends UiScreen
 	@Override
 	public boolean mouseScrolled(double mx, double my, double sx, double sy)
 	{
+		scrollBy((int)Math.round(sy * 12));
+		return true;
+	}
+	
+	/** How far the panels can still move: {down room, up room}, >= 0. */
+	private int[] scrollRoom()
+	{
 		int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE;
 		for(Category cat : Category.values())
 		{
@@ -570,17 +587,92 @@ public final class ClickGui extends UiScreen
 			bottom = Math.max(bottom, pos[1] + panelHeight(list));
 		}
 		if(top == Integer.MAX_VALUE)
-			return true;
-		
-		int shift = (int)Math.round(sy * 12);
-		if(shift > 0)
-			shift = Math.min(shift, Math.max(0, SCROLL_TOP - top));
-		else
-			shift = Math.max(shift,
-				Math.min(0, height - SCROLL_BOTTOM - bottom));
+			return new int[]{0, 0};
+		return new int[]{Math.max(0, SCROLL_TOP - top),
+			Math.max(0, bottom - (height - SCROLL_BOTTOM))};
+	}
+	
+	/** Moves all panels by {@code shift} (positive: down), clamped. */
+	private void scrollBy(int shift)
+	{
+		int[] room = scrollRoom();
+		shift = shift > 0 ? Math.min(shift, room[0])
+			: Math.max(shift, -room[1]);
 		for(int[] pos : POSITIONS.values())
 			pos[1] += shift;
-		return true;
+	}
+	
+	// --------------------------------------------------- touch scrolling
+	
+	/** Hold-to-scroll buttons: +1 held up, -1 held down, 0 none. */
+	private int holdScroll;
+	private float scrollCarry;
+	private static final int SCROLL_BUTTON = 18;
+	/** Pixels a second while a scroll button is held. */
+	private static final float SCROLL_SPEED = 260;
+	
+	/**
+	 * Up and down buttons on the right edge, for touch screens (no wheel):
+	 * hold one to scroll. Only shown while there is somewhere to go.
+	 */
+	private void paintScrollButtons(Canvas c, int mx, int my)
+	{
+		int[] room = scrollRoom();
+		if(holdScroll != 0)
+		{
+			scrollCarry += holdScroll * SCROLL_SPEED * anim.dt();
+			int step = (int)scrollCarry;
+			if(step != 0)
+			{
+				scrollBy(step);
+				scrollCarry -= step;
+			}
+			room = scrollRoom();
+			if(holdScroll > 0 && room[0] == 0 || holdScroll < 0 && room[1] == 0)
+				holdScroll = 0;
+		}
+		int x = width - SCROLL_BUTTON - 4;
+		int upY = SCROLL_TOP, downY = height - SCROLL_BOTTOM - SCROLL_BUTTON;
+		if(room[0] > 0)
+			scrollButton(c, x, upY, true, holdScroll > 0
+				|| inside(mx, my, x, upY, SCROLL_BUTTON, SCROLL_BUTTON));
+		if(room[1] > 0)
+			scrollButton(c, x, downY, false, holdScroll < 0
+				|| inside(mx, my, x, downY, SCROLL_BUTTON, SCROLL_BUTTON));
+		if(room[0] > 0)
+			rows.add(new Row(x, upY, x + SCROLL_BUTTON, upY + SCROLL_BUTTON,
+				null, null, null, "scrollUp"));
+		if(room[1] > 0)
+			rows.add(new Row(x, downY, x + SCROLL_BUTTON,
+				downY + SCROLL_BUTTON, null, null, null, "scrollDown"));
+	}
+	
+	private void scrollButton(Canvas c, int x, int y, boolean up, boolean hot)
+	{
+		int s = SCROLL_BUTTON;
+		c.roundRect(x, y, x + s, y + s, Theme.RADIUS,
+			hot ? Theme.TRACK : Theme.PANEL);
+		c.outline(x, y, x + s, y + s, Theme.BORDER);
+		// a small triangle
+		int cx = x + s / 2, cy = y + s / 2;
+		int color = hot ? Theme.ACCENT_LIGHT : Theme.TEXT_MID;
+		for(int i = 0; i < 4; i++)
+		{
+			int row = up ? cy - 2 + i : cy + 1 - i;
+			c.fill(cx - i, row, cx + i + 1, row + 1, color);
+		}
+	}
+	
+	/** For tests: true while the down button is shown. */
+	public boolean canScrollDown()
+	{
+		return scrollRoom()[1] > 0;
+	}
+	
+	/** For tests: hold (or release, 0) a scroll button. */
+	public void holdScroll(int direction)
+	{
+		holdScroll = direction;
 	}
 	
 	/** Full height of a panel, settings counted when fully open. */

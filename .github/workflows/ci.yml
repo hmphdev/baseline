@@ -19,18 +19,18 @@ jobs:
     name: Build jars
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           # 1.21.11 builds with Java 21, the 26.x versions with 25
           java-version: |
             21
             25
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - name: Build all versions
         run: ./gradlew build --console=plain -Dorg.gradle.jvmargs=-Xmx3g
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: baseline-jars
           path: build/libs/*
@@ -45,14 +45,14 @@ jobs:
       matrix:
         version: ['1.21.11', '26.1.2', '26.2', '26.3']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: |
             21
             25
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - name: Virtual display and software rendering (OpenGL, Vulkan)
         run: |
           sudo apt-get update -q
@@ -66,7 +66,7 @@ jobs:
         run: ./scripts/test-all.sh
       - name: Upload results, log and screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: gametest-${{ matrix.version }}
           path: |
@@ -83,7 +83,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           name: baseline-jars
           path: jars

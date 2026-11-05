@@ -154,6 +154,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 				return;
 			}
 			testTBotAlone();
+			testTBotSpeed();
 			testSimpleSwap();
 			testSmartSharpness();
 			testPaperMode();
@@ -294,6 +295,75 @@ public final class BaselineClientTest implements FabricClientGameTest
 			hits + " sword wear " + wear);
 	}
 
+	/**
+	 * TBot speed: with the default settings, cooldown hits land on (or
+	 * within a tick of) the tick the charge fills; CPS mode really clicks
+	 * at the set rate.
+	 */
+	private void testTBotSpeed()
+	{
+		arena("diamond_sword", "stick");
+		spawnGolem(3.2);
+		defaults();
+		// cooldown, with the module's default jitter: gaps between attacks
+		module(TBot.class, t -> {
+			set(t, "Jitter", 40.0);
+			t.setEnabled(true);
+		});
+		List<Integer> at = new ArrayList<>();
+		int last = 0;
+		for(int i = 0; i < 160; i++)
+		{
+			ctx.waitTick();
+			int n = ctx.computeOnClient(mc ->
+				Baseline.modules().get(TBot.class).attackCount());
+			if(n > last)
+				at.add(i);
+			last = n;
+		}
+		module(TBot.class, t -> t.setEnabled(false));
+		List<Integer> gaps = new ArrayList<>();
+		for(int i = 1; i < at.size(); i++)
+			gaps.add(at.get(i) - at.get(i - 1));
+		// a diamond sword charges in 12.5 ticks, so 13 whole ticks is the
+		// fastest fully charged hit; 40 ms of jitter adds a tick only now
+		// and then (it used to add one to every hit)
+		double avg = gaps.stream().mapToInt(Integer::intValue).average()
+			.orElse(99);
+		pass("TBot speed: cooldown hits on the tick the charge fills",
+			gaps.size() >= 8 && avg <= 13.35
+				&& gaps.stream().allMatch(g -> g >= 13),
+			String.format(java.util.Locale.ROOT, "average %.2f ticks, gaps %s",
+				avg, gaps));
+		
+		// CPS: 9 clicks a second is not a whole number of ticks apart (a
+		// fresh golem: the first one is nearly dead by now)
+		cmd("kill @e[type=iron_golem]");
+		spawnGolem(3.2);
+		module(TBot.class, t -> {
+			choice(t, "Timing", "CPS");
+			set(t, "Min CPS", 9.0);
+			set(t, "Max CPS", 9.0);
+			set(t, "Jitter", 0.0);
+			t.setEnabled(true);
+		});
+		ctx.waitTicks(5);
+		int before = ctx.computeOnClient(mc ->
+			Baseline.modules().get(TBot.class).attackCount());
+		ctx.waitTicks(100);
+		int clicks = ctx.computeOnClient(mc ->
+			Baseline.modules().get(TBot.class).attackCount()) - before;
+		module(TBot.class, t -> {
+			t.setEnabled(false);
+			choice(t, "Timing", "COOLDOWN");
+		});
+		defaults();
+		double cps = clicks / 5.0;
+		pass("TBot speed: CPS mode clicks at the set rate", cps >= 8.4
+			&& cps <= 9.6, String.format(java.util.Locale.ROOT,
+				"%.1f CPS for 9 set", cps));
+	}
+	
 	private void testSimpleSwap()
 	{
 		arena("diamond_sword", "stick");
@@ -1487,6 +1557,23 @@ public final class BaselineClientTest implements FabricClientGameTest
 		});
 		pass("ClickGui: scrolling is clamped both ways", r.startsWith("ok"),
 			r);
+		
+		// touch screens: hold the down button instead of the wheel
+		int[] before = ctx.computeOnClient(mc -> new int[]{
+			ClickGui.position(com.baseline.client.module.Category.values()[0])[1],
+			((ClickGui)Compat.screen()).canScrollDown() ? 1 : 0});
+		ctx.runOnClient(mc -> ((ClickGui)Compat.screen()).holdScroll(-1));
+		ctx.waitTicks(20);
+		ctx.runOnClient(mc -> ((ClickGui)Compat.screen()).holdScroll(0));
+		int after = ctx.computeOnClient(mc ->
+			ClickGui.position(com.baseline.client.module.Category.values()[0])[1]);
+		ctx.waitTicks(5);
+		int still = ctx.computeOnClient(mc ->
+			ClickGui.position(com.baseline.client.module.Category.values()[0])[1]);
+		pass("ClickGui: holding the scroll button scrolls (touch screens)",
+			before[1] == 1 && after < before[0] && still == after,
+			"button shown " + (before[1] == 1) + ", y " + before[0] + " -> "
+				+ after + ", after release " + still);
 	}
 	
 	/**
@@ -2429,6 +2516,9 @@ public final class BaselineClientTest implements FabricClientGameTest
 	{
 		module(TBot.class, t -> {
 			choice(t, "Targets", "ANYTHING");
+			// the spear tests need more than the 3.05 default (Range caps
+			// every weapon's reach)
+			set(t, "Range", 4.5);
 			choice(t, "Timing", "COOLDOWN");
 			set(t, "Charge", 100.0);
 			set(t, "Jitter", 0.0);
