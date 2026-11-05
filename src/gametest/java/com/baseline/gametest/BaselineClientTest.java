@@ -8,7 +8,9 @@ import com.baseline.client.Baseline;
 import com.baseline.client.gui.ClickGui;
 import com.baseline.client.module.Module;
 import com.baseline.client.modules.AttributeSwap;
+import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.TBot;
+import com.baseline.client.modules.WebAura;
 import com.baseline.client.setting.Choice;
 import com.baseline.client.setting.Setting;
 
@@ -16,6 +18,13 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -76,6 +85,19 @@ public final class BaselineClientTest implements FabricClientGameTest
 			cmd("effect give @a resistance infinite 255 true");
 			cmd("effect give @a saturation infinite 255 true");
 
+			// BASELINE_ONLY=web runs just the WebAura checks (debugging)
+			if("web".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testWebAura();
+				return;
+			}
+			if("combo".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testStunSlam();
+				testCombo(true);
+				testCombo(false);
+				return;
+			}
 			testTBotAlone();
 			testSimpleSwap();
 			testSmartSharpness();
@@ -84,6 +106,15 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testShieldHold();
 			testShieldBreak();
 			testStunSlam();
+			testCombo(true);
+			testCombo(false);
+			testJumpReset();
+			testWebAura();
+			testAimHoldsBetterWeapon();
+			testAimShield();
+			testDive("While aiming: mace dive", "AIM", false);
+			testDive("Spear dive (on hit): spear reach, mace smash", "HIT", true);
+			testDive("While aiming: spear dive", "AIM", true);
 			screenshots();
 		}finally
 		{
@@ -181,11 +212,17 @@ public final class BaselineClientTest implements FabricClientGameTest
 	 */
 	private void emulateKnockoutOnAxeHit()
 	{
+		emulateKnockoutOnAxeHit(1, -60, 3.2);
+	}
+
+	private void emulateKnockoutOnAxeHit(int axeSlot, double huskY,
+		double huskZ)
+	{
 		knockoutDone = false;
 		axeHitsSeen = 0;
 		onTick = () -> {
 			boolean axeOut = ctx.computeOnClient(
-				mc -> mc.player.getInventory().getSelectedSlot() == 1);
+				mc -> mc.player.getInventory().getSelectedSlot() == axeSlot);
 			if(!axeOut || knockoutDone)
 				return;
 			axeHitsSeen++;
@@ -195,7 +232,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 				if(h != null)
 					h.stopUsingItem();
 			});
-			cmd("playsound minecraft:item.shield.break hostile @a 0.5 -60 3.2");
+			cmd("playsound minecraft:item.shield.break hostile @a 0.5 "
+				+ huskY + " " + huskZ);
 		};
 	}
 	
@@ -223,7 +261,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 		List<Float> hits = run(80, never(), true, true);
 		boolean knocked = ctx.computeOnClient(mc -> husk(mc.level) != null
 			&& Baseline.shields().isKnockedOut(husk(mc.level)));
-		boolean allSword = hits.stream().allMatch(h -> h >= SWORD - 0.5);
+		// the emulated knock-out can drop the shield just before the urgent
+		// (low-charge) axe swing lands, so the first hit may be small
+		boolean allSword = hits.stream().skip(1)
+			.allMatch(h -> h >= SWORD - 0.5);
 		pass("Shield breaker: axe swapped in, knock-out detected, sword resumes",
 			axeHitsSeen > 0 && knocked && hits.size() >= 2 && allSword
 				&& wear(1) <= 2,
@@ -231,6 +272,403 @@ public final class BaselineClientTest implements FabricClientGameTest
 				+ hits + " axe wear " + wear(1));
 	}
 	
+	private void testAimHoldsBetterWeapon()
+	{
+		arena("diamond_sword", "netherite_sword");
+		spawnGolem(3.2);
+		defaults();
+		module(AttributeSwap.class, a -> choice(a, "Trigger", "AIM"));
+		List<Float> hits = run(80, never(), true, true);
+		int diamondWear = wear(0);
+		// the first hit may land before the pre-swap; later ones must be 8
+		List<Float> later = hits.size() > 1 ? hits.subList(1, hits.size())
+			: List.of();
+		boolean netherite = !later.isEmpty()
+			&& later.stream().allMatch(h -> h >= 7.9);
+		pass("While aiming: holds the stronger weapon",
+			hits.size() >= 3 && netherite && diamondWear <= 1 && wear(1) > 0,
+			hits + " wear diamond " + diamondWear + " netherite " + wear(1));
+	}
+
+	private void testAimShield()
+	{
+		arena("diamond_sword", "iron_axe");
+		spawnShieldHusk(3.2);
+		ctx.waitTicks(10);
+		defaults();
+		module(AttributeSwap.class, a -> choice(a, "Trigger", "AIM"));
+		emulateKnockoutOnAxeHit();
+		List<Float> hits = run(80, never(), true, true);
+		boolean knocked = ctx.computeOnClient(mc -> husk(mc.level) != null
+			&& Baseline.shields().isKnockedOut(husk(mc.level)));
+		pass("While aiming: axe out for a raised shield",
+			axeHitsSeen > 0 && knocked && !hits.isEmpty(),
+			"axe hit " + (axeHitsSeen > 0) + " knocked " + knocked + " hits "
+				+ hits);
+	}
+
+	/**
+	 * Falls towards a golem. With a spear the golem stands just past normal
+	 * reach, so only the spear can aim at it and the mace must land the hit.
+	 */
+	private void testDive(String name, String trigger, boolean spear)
+	{
+		arena(spear ? "diamond_spear" : "diamond_sword", "mace");
+		double z = spear ? 4.4 : 3.2;
+		spawnGolem(z);
+		// start the drop fully charged: a slow spear does not recharge
+		// within a 17-tick fall
+		ctx.waitTicks(30);
+		defaults();
+		module(TBot.class, t -> set(t, "Smash timing", true));
+		module(AttributeSwap.class, a -> {
+			choice(a, "Trigger", trigger);
+			set(a, "Spear dive", true);
+		});
+		trace = true;
+		cmd("tp @a 0.5 -50 0.5 0 60");
+		onTick = () -> ctx.runOnClient(mc -> {
+			var g = mc.level.getEntitiesOfClass(
+				net.minecraft.world.entity.animal.golem.IronGolem.class,
+				mc.player.getBoundingBox().inflate(16)).stream().findFirst();
+			g.ifPresent(e -> mc.player.lookAt(
+				net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
+				e.position().add(0, 1.6, 0)));
+		});
+		List<Float> hits = run(60, onGround(), true, true);
+		onTick = null;
+		float first = hits.isEmpty() ? 0 : hits.get(0);
+		int weaponWear = wear(0);
+		pass(name, first >= 20 && weaponWear == 0,
+			hits + " weapon wear " + weaponWear + " mace wear " + wear(1));
+	}
+
+	/** Result of one knockback: how far back it pushed, and if we jumped. */
+	private record Knock(double pushedBack, boolean jumped, boolean stuck,
+		boolean seen)
+	{}
+
+	/**
+	 * A zombie in front hits us (real server damage + knockback) while we
+	 * sprint towards it. Measures how far back we end up.
+	 */
+	private Knock knock(boolean module, boolean sprint)
+	{
+		return knock(module, sprint, false);
+	}
+
+	/**
+	 * @param strong a husk that really attacks with extra knockback (like a
+	 *               sprint hit), instead of a plain /damage hit
+	 */
+	private Knock knock(boolean module, boolean sprint, boolean strong)
+	{
+		// a real attacker hits when its AI decides to: retry until it does
+		Knock k = knockOnce(module, sprint, strong);
+		for(int i = 0; i < 3 && !k.seen(); i++)
+			k = knockOnce(module, sprint, strong);
+		return k;
+	}
+
+	private Knock knockOnce(boolean module, boolean sprint, boolean strong)
+	{
+		arena("diamond_sword");
+		if(strong)
+			cmd("summon husk 0.5 -60 7 {NoAI:1b,Rotation:[180f,0f],"
+				+ "PersistenceRequired:1b,attributes:[{id:"
+				+ "\"minecraft:attack_knockback\",base:1.0d}]}");
+		else
+			cmd("summon zombie 0.5 -60 7 {NoAI:1b,Rotation:[180f,0f],"
+				+ "PersistenceRequired:1b}");
+		ctx.waitTicks(5);
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(TBot.class).setEnabled(false);
+			Baseline.modules().get(AttributeSwap.class).setEnabled(false);
+			Baseline.modules().get(JumpReset.class).setEnabled(module);
+		});
+		ctx.getInput().holdKey(o -> o.keyUp);
+		if(sprint)
+			ctx.getInput().holdKey(o -> o.keySprint);
+		ctx.waitTicks(6);
+		if(!strong)
+			cmd("damage @p 1 minecraft:mob_attack by @e[type=zombie,limit=1]");
+		else
+			// a real melee hit from the husk, with its extra attack
+			// knockback (like a sprint hit), on cue instead of when its AI
+			// feels like it
+			server.runOnServer(srv -> {
+				var sp = srv.getPlayerList().getPlayers().get(0);
+				Husk h = husk(sp.level());
+				if(h != null)
+					h.doHurtTarget(
+						(net.minecraft.server.level.ServerLevel)sp.level(), sp);
+			});
+		List<double[]> track = new ArrayList<>();
+		boolean jumped = false;
+		// a real attack comes whenever the husk is ready: wait for it
+		int seenAt = -1;
+		for(int i = 0; i < 80 && (seenAt < 0 || i < seenAt + 14); i++)
+		{
+			ctx.waitTick();
+			track.add(ctx.computeOnClient(mc -> new double[]{mc.player.getZ(),
+				mc.player.getDeltaMovement().z, mc.player.getY()}));
+			jumped |= ctx.computeOnClient(mc -> mc.options.keyJump.isDown());
+			// a real hit is ~-0.4; bumping into the mob is a few hundredths
+			if(seenAt < 0 && track.get(i)[1] < -0.2)
+				seenAt = i;
+		}
+		// first sample with backwards velocity: the knockback is applied but
+		// we have not moved yet, so that is where the push starts from
+		int hit = 0;
+		while(hit < track.size() - 1 && track.get(hit)[1] >= -0.2)
+			hit++;
+		double anchor = track.get(hit)[0];
+		double min = anchor;
+		StringBuilder trace = new StringBuilder();
+		for(int i = hit; i < track.size(); i++)
+		{
+			double[] t = track.get(i);
+			min = Math.min(min, t[0]);
+			trace.append(String.format(" [z %+.3f vz %+.3f y %.2f]",
+				t[0] - anchor, t[1], t[2] + 60));
+		}
+		log("knock module=" + module + " sprint=" + sprint + " strong=" + strong
+			+ trace);
+		double start = anchor;
+		ctx.getInput().releaseKey(o -> o.keyUp);
+		ctx.getInput().releaseKey(o -> o.keySprint);
+		ctx.waitTicks(2);
+		boolean stuck = ctx.computeOnClient(mc -> mc.options.keyJump.isDown());
+		ctx.runOnClient(mc -> Baseline.modules().get(JumpReset.class)
+			.setEnabled(false));
+		return new Knock(round((float)(start - min)), jumped, stuck,
+			seenAt >= 0);
+	}
+
+	private void testJumpReset()
+	{
+		Knock off = knock(false, true);
+		Knock on = knock(true, true);
+		Knock walking = knock(true, false);
+		Knock strongOff = knock(false, true, true);
+		Knock strongOn = knock(true, true, true);
+		log("JumpReset off " + off + " on " + on + " walking " + walking
+			+ " strong off " + strongOff + " strong on " + strongOn);
+		pass("JumpReset: strong hit still reduced",
+			strongOff.seen() && strongOn.seen() && strongOn.jumped()
+				&& strongOn.pushedBack() < strongOff.pushedBack() - 0.3,
+			"pushed back " + strongOff.pushedBack() + " -> "
+				+ strongOn.pushedBack());
+		pass("JumpReset: jumps on the knockback tick, less pushback",
+			on.jumped() && !on.stuck() && !off.jumped()
+				&& on.pushedBack() < off.pushedBack() - 0.2,
+			"pushed back " + off.pushedBack() + " -> " + on.pushedBack());
+		pass("JumpReset: no jump without sprint (it would not help)",
+			!walking.jumped() && !walking.stuck(), walking.toString());
+	}
+
+	/** Outcome of one WebAura scenario. */
+	private record Webbed(boolean placed, boolean serverRecheck, int slot,
+		int webs)
+	{}
+
+	/**
+	 * A zombie stands partly in the cell under our crosshair. With yaw 0 and
+	 * the given pitch, the crosshair hits the floor at about (0.5, z).
+	 */
+	private Webbed web(double zombieZ, float pitch, boolean safe)
+	{
+		return web(zombieZ, 0, pitch, safe, 0);
+	}
+
+	/** @param sideSpeed blocks per tick we are pushed towards -x */
+	private Webbed web(double zombieZ, float yaw, float pitch, boolean safe,
+		double sideSpeed)
+	{
+		arena("diamond_sword", "cobweb");
+		cmd("fill -3 -60 -3 3 -57 8 air");
+		cmd("summon zombie 0.5 -60 " + zombieZ
+			+ " {NoAI:1b,Rotation:[180f,0f],PersistenceRequired:1b}");
+		cmd("tp @a 0.5 -60 0.5 " + yaw + " " + pitch);
+		ctx.waitTicks(5);
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(TBot.class).setEnabled(false);
+			Baseline.modules().get(AttributeSwap.class).setEnabled(false);
+			WebAura w = Baseline.modules().get(WebAura.class);
+			set(w, "Movement-safe", safe);
+			w.setEnabled(true);
+		});
+		boolean placed = false, recheck = false;
+		Runnable push = () -> {
+			if(sideSpeed > 0)
+				ctx.runOnClient(mc -> mc.player.setDeltaMovement(-sideSpeed,
+					mc.player.getDeltaMovement().y, 0));
+		};
+		for(int i = 0; i < 30 && !placed; i++)
+		{
+			push.run();
+			ctx.waitTick();
+			placed = countWebs() > 0;
+		}
+		if(placed)
+		{
+			// one tick later the server has our next movement packet: cast
+			// our look from there, like an anti-cheat's post-move re-check
+			push.run();
+			ctx.waitTick();
+			recheck = server.computeOnServer(s -> {
+				var sp = s.getPlayerList().getPlayers().get(0);
+				return postMoveRecheck(sp);
+			});
+		}
+		ctx.waitTicks(6);
+		int slot = selected();
+		int webs = countWebs();
+		ctx.runOnClient(mc -> Baseline.modules().get(WebAura.class)
+			.setEnabled(false));
+		return new Webbed(placed, recheck, slot, webs);
+	}
+
+	/**
+	 * Our own version of the server-side re-check anti-cheats do after the
+	 * next movement packet: from the player's new eye position, along the
+	 * rotation they sent, up to block reach, the ray must hit the box of a
+	 * block next to the web (the clicked block), from the visible side of
+	 * the face that touches the web. Other blocks are ignored, like the
+	 * anti-cheat's pure box intercept.
+	 */
+	private static boolean postMoveRecheck(
+		net.minecraft.server.level.ServerPlayer sp)
+	{
+		var level = sp.level();
+		Vec3 eye = sp.getEyePosition();
+		Vec3 end = eye.add(sp.getViewVector(1)
+			.scale(sp.blockInteractionRange()));
+		for(BlockPos web : BlockPos.betweenClosed(-3, -60, -3, 3, -57, 8))
+		{
+			if(!level.getBlockState(web).is(Blocks.COBWEB))
+				continue;
+			for(Direction d : Direction.values())
+			{
+				BlockPos support = web.relative(d);
+				if(level.getBlockState(support).isAir()
+					|| level.getBlockState(support).is(Blocks.COBWEB))
+					continue;
+				// the face of `support` that touches the web points back
+				Direction face = d.getOpposite();
+				boolean visible = switch(face)
+				{
+					case UP -> eye.y >= support.getY() + 1;
+					case DOWN -> eye.y <= support.getY();
+					case NORTH -> eye.z <= support.getZ();
+					case SOUTH -> eye.z >= support.getZ() + 1;
+					case WEST -> eye.x <= support.getX();
+					case EAST -> eye.x >= support.getX() + 1;
+				};
+				if(visible && new AABB(support).clip(eye, end).isPresent())
+					return true;
+			}
+		}
+		return false;
+	}
+
+	private int countWebs()
+	{
+		return server.computeOnServer(s -> {
+			var level = s.getPlayerList().getPlayers().get(0).level();
+			int n = 0;
+			for(BlockPos b : BlockPos.betweenClosed(-3, -60, -3, 3, -57, 8))
+				if(level.getBlockState(b).is(Blocks.COBWEB))
+					n++;
+			return n;
+		});
+	}
+
+	private void testWebAura()
+	{
+		// floor hit at z~3.3, 2.8 blocks out: well inside reach
+		Webbed near = web(3.85, 30.05F, true);
+		pass("WebAura: webs the target's cell under the crosshair",
+			near.placed() && near.webs() == 1 && near.slot() == 0
+				&& near.serverRecheck(),
+			near.toString());
+
+		// floor hit ~4.45 away: inside vanilla reach (4.5), but a step back
+		// or a rounding difference puts it out of reach on the re-check
+		Webbed edgeSafe = web(5.2, 21.35F, true);
+		Webbed edgeUnsafe = web(5.2, 21.35F, false);
+		pass("WebAura: Movement-safe skips a max-reach click",
+			!edgeSafe.placed() && edgeUnsafe.placed(),
+			"safe " + edgeSafe + " unsafe " + edgeUnsafe);
+
+		// crosshair 0.15 inside the side edge of the floor block while being
+		// pushed sideways 0.3 blocks/tick (strafe, knockback): after the move
+		// the same look runs parallel past the block, so the re-check misses
+		Webbed movingUnsafe = web(4.85, 5.0F, 21.94F, false, 0.3);
+		Webbed movingSafe = web(4.85, 5.0F, 21.94F, true, 0.3);
+		pass("WebAura: Movement-safe skips a click the move would break",
+			movingUnsafe.placed() && !movingUnsafe.serverRecheck()
+				&& !movingSafe.placed(),
+			"unsafe " + movingUnsafe + " safe " + movingSafe);
+	}
+
+	/**
+	 * The full chain against a shield: reach weapon, axe to knock the shield
+	 * out, mace to smash during the stun, all while falling at the target.
+	 *
+	 * @param spear spear in hand, target past normal reach (spear > axe >
+	 *              mace); otherwise sword in hand, target in normal reach
+	 *              (sword > axe > mace)
+	 */
+	private void testCombo(boolean spear)
+	{
+		double z = spear ? 4.3 : 3.2;
+		// the spear version meets the husk mid-fall: it stands on a pillar,
+		// so the axe hit comes early and there is fall left for the smash
+		double y = spear ? -56 : -60;
+		if(spear)
+			arena("diamond_spear", "iron_axe", "mace");
+		else
+			arena("diamond_sword", "iron_axe", "mace");
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(TBot.class).setEnabled(false);
+			Baseline.modules().get(AttributeSwap.class).setEnabled(false);
+		});
+		cmd("fill 0 -60 4 0 -57 4 " + (spear ? "stone" : "air"));
+		spawnShieldHusk(y, z);
+		// fully charged before the drop (the spear recharges slowly)
+		ctx.waitTicks(30);
+		defaults();
+		module(AttributeSwap.class, a -> {
+			set(a, "Stun slam", true);
+			set(a, "Spear reach", true);
+		});
+		module(TBot.class, t -> set(t, "Smash timing", true));
+		emulateKnockoutOnAxeHit(1, y, z);
+		Runnable knockout = onTick;
+		onTick = () -> {
+			// keep the crosshair on the husk's chest during the fall
+			ctx.runOnClient(mc -> {
+				Husk h = husk(mc.level);
+				if(h != null)
+					mc.player.lookAt(net.minecraft.commands.arguments
+						.EntityAnchorArgument.Anchor.EYES,
+						h.position().add(0, 1.2, 0));
+			});
+			knockout.run();
+		};
+		trace = true;
+		cmd("tp @a 0.5 " + (spear ? -47 : -51) + " 0.5 0 60");
+		List<Float> hits = run(60, onGround(), true, true);
+		cmd("fill 0 -60 4 0 -57 4 air");
+		float best = hits.stream().max(Float::compare).orElse(0f);
+		String chain = spear ? "spear > axe > mace" : "sword > axe > mace";
+		pass("Combo " + chain + ": shield knocked out, then mace smash",
+			axeHitsSeen > 0 && best >= 12 && wear(2) > 0,
+			"axe hit " + (axeHitsSeen > 0) + " hits " + hits + " mace wear "
+				+ wear(2) + " first weapon wear " + wear(0));
+	}
+
 	private void testStunSlam()
 	{
 		arena("diamond_sword", "iron_axe", "mace");
@@ -270,6 +708,9 @@ public final class BaselineClientTest implements FabricClientGameTest
 
 	private void arena(String... hotbar)
 	{
+		// out of sight first: a killed mob plays its death animation in
+		// place and would still block the crosshair
+		cmd("tp @e[type=!player] 0 -500 0");
 		cmd("kill @e[type=!player]");
 		cmd("clear @a");
 		for(int i = 0; i < hotbar.length; i++)
@@ -289,7 +730,12 @@ public final class BaselineClientTest implements FabricClientGameTest
 	/** A husk raising a shield towards the player, with lots of health. */
 	private void spawnShieldHusk(double z)
 	{
-		cmd("summon husk 0.5 -60 " + z
+		spawnShieldHusk(-60, z);
+	}
+
+	private void spawnShieldHusk(double y, double z)
+	{
+		cmd("summon husk 0.5 " + y + " " + z
 			+ " {NoAI:1b,Rotation:[180f,0f],PersistenceRequired:1b,"
 			+ "Health:200f,attributes:[{id:\"minecraft:max_health\",base:200}],"
 			+ "equipment:{offhand:{id:\"minecraft:shield\",count:1}}}");
@@ -297,7 +743,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		server.runOnServer(s -> {
 			for(var level : s.getAllLevels())
 				for(Entity e : level.getAllEntities())
-					if(e instanceof Husk h)
+					if(e instanceof Husk h && h.isAlive())
 					{
 						h.setItemSlot(EquipmentSlot.OFFHAND,
 							new ItemStack(Items.SHIELD));
@@ -412,7 +858,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		return server.computeOnServer(s -> {
 			for(var level : s.getAllLevels())
 				for(Entity e : level.getAllEntities())
-					if(e instanceof IronGolem || e instanceof Husk)
+					if((e instanceof IronGolem || e instanceof Husk) && e.isAlive())
 						return ((LivingEntity)e).getHealth();
 			return 0f;
 		});
@@ -423,11 +869,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 		if(level instanceof net.minecraft.server.level.ServerLevel sl)
 		{
 			for(Entity e : sl.getAllEntities())
-				if(e instanceof Husk h)
+				if(e instanceof Husk h && h.isAlive())
 					return h;
 		}else if(level instanceof net.minecraft.client.multiplayer.ClientLevel cl)
 			for(Entity e : cl.entitiesForRendering())
-				if(e instanceof Husk h)
+				if(e instanceof Husk h && h.isAlive())
 					return h;
 		return null;
 	}

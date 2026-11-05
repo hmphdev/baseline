@@ -59,4 +59,10 @@ public final class Compat
 	{
 		return InputConstants.Type.KEYBOARD.getOrCreate(code);
 	}
+
+	public static int motionEntityId(
+		net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket packet)
+	{
+		return packet.id();
+	}
 }

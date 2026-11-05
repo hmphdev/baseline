@@ -105,6 +105,26 @@ public final class Weapons
 		return Reach.base(player);
 	}
 	
+	/**
+	 * Reach of a hit where {@code swapped} is selected in the same tick as
+	 * the attack, while {@code held} was in hand when the tick started.
+	 * The 1.21.11+ client aims with the start-of-tick item's attack range;
+	 * if both items have a range, the shorter one counts (what anti-cheats
+	 * like Grim model too). Without a range on the held item, it is the
+	 * normal reach whatever gets swapped in.
+	 */
+	public static double swapReach(Player player, ItemStack held,
+		ItemStack swapped)
+	{
+		AttackRange from = held.get(DataComponents.ATTACK_RANGE);
+		if(from == null)
+			return Reach.base(player);
+		AttackRange to = swapped.get(DataComponents.ATTACK_RANGE);
+		double reach = from.effectiveMaxRange(player);
+		return to == null ? reach
+			: Math.min(reach, to.effectiveMaxRange(player));
+	}
+
 	public static int level(ItemStack stack, ResourceKey<Enchantment> key)
 	{
 		Minecraft mc = Minecraft.getInstance();

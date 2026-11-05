@@ -10,7 +10,10 @@ import com.baseline.client.event.Events;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+
+import com.baseline.client.compat.Compat;
 
 @Mixin(ClientPacketListener.class)
 abstract class ClientPacketListenerMixin
@@ -22,5 +25,16 @@ abstract class ClientPacketListenerMixin
 		// on the client thread. Only publish the client-thread pass.
 		if(Minecraft.getInstance().isSameThread())
 			Baseline.events().post(new Events.SoundHeard(packet));
+	}
+
+	@Inject(method = "handleSetEntityMotion", at = @At("TAIL"))
+	private void baseline$motion(ClientboundSetEntityMotionPacket packet,
+		CallbackInfo ci)
+	{
+		Minecraft mc = Minecraft.getInstance();
+		if(mc.isSameThread() && mc.player != null
+			&& Compat.motionEntityId(packet) == mc.player.getId())
+			Baseline.events().post(
+				new Events.Knockback(mc.player.getDeltaMovement()));
 	}
 }

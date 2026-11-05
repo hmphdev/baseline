@@ -3,6 +3,7 @@ package com.baseline.client.event;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** All events fired by Baseline's hooks. */
 public final class Events
@@ -41,5 +42,12 @@ public final class Events
 	
 	/** Sound packet, delivered on the client thread. */
 	public record SoundHeard(ClientboundSoundPacket packet)
+	{}
+
+	/**
+	 * The server set our own velocity (knockback). Fired on the client
+	 * thread after it was applied, before this tick's input and movement.
+	 */
+	public record Knockback(Vec3 motion)
 	{}
 }

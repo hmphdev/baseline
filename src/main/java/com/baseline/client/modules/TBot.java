@@ -241,6 +241,9 @@ public final class TBot extends Module implements AutoAttacker
 			resetTarget();
 			return;
 		}
+		// a block was clicked this tick: an attack now is a non-vanilla order
+		if(com.baseline.client.combat.TickActions.placed())
+			return;
 		if(!miningAllows() || !itemUseAllows(p) || !weaponAllows(p))
 		{
 			dropHolds();
@@ -285,7 +288,11 @@ public final class TBot extends Module implements AutoAttacker
 			reactionTicks--;
 			return;
 		}
-		if(!urgent && !timerReady(p))
+		// a smash does not need charge: the mace's fall bonus is added after
+		// the charge scaling, only the small base hit shrinks. Waiting for a
+		// full bar would just let the fall run out
+		boolean smash = smashTiming.on() && smashAvailable(p, target, assists);
+		if(!urgent && !smash && !timerReady(p))
 			return;
 
 		// decide skipping once per attack opportunity, not every tick
@@ -452,6 +459,16 @@ public final class TBot extends Module implements AutoAttacker
 	// --------------------------------------------------------- smash / crit
 
 	/** True while waiting for a deeper fall makes the smash hit harder. */
+	private boolean smashAvailable(LocalPlayer p, Entity target,
+		List<AttackAssist> assists)
+	{
+		if(!(target instanceof LivingEntity) || p.isFallFlying()
+			|| p.fallDistance <= HitValue.SMASH_MIN_FALL)
+			return false;
+		return Weapons.kind(p.getMainHandItem()) == Kind.MACE
+			|| assists.stream().anyMatch(a -> a.smashesOn(target));
+	}
+
 	private boolean holdForSmash(LocalPlayer p, Entity target,
 		List<AttackAssist> assists)
 	{

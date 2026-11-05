@@ -280,8 +280,15 @@ public final class AttributeSwap extends Module implements AttackAssist
 	{
 		if(firingFinisher || !mayAct())
 			return;
+		// dives stay same-tick in every trigger mode: a pre-swap would reset
+		// the charge mid-fall and the smash would land on a cold mace
 		if(smart() && trigger.is(Trigger.AIM))
+		{
+			int mace = diveSlot(target);
+			if(mace >= 0)
+				select(mace);
 			return;
+		}
 
 		boolean threat = shieldThreat(target, Phase.HIT);
 		int slot = choose(target, Phase.HIT);
@@ -309,7 +316,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	{
 		if(!isEnabled() || !smart() || trigger.is(Trigger.HIT) || !mayAct())
 			return;
-		if(stunFireAt >= 0)
+		if(stunFireAt >= 0 || diving())
 			return;
 		aimHoldUntil = shields.now() + AIM_HOLD_TICKS;
 
@@ -392,7 +399,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 	@Override
 	public boolean smashesOn(Entity target)
 	{
-		return isEnabled() && smart() && maceDive.on() && mayAct()
+		return isEnabled() && smart() && (maceDive.on() || spearDive.on())
+			&& mayAct()
 			&& bestMace(target) >= 0;
 	}
 
@@ -447,6 +455,39 @@ public final class AttributeSwap extends Module implements AttackAssist
 		}
 
 		return bestScored(target, dist, phase == Phase.AIM);
+	}
+
+	private boolean smashFall()
+	{
+		LocalPlayer p = mc.player;
+		return p.fallDistance > HitValue.SMASH_MIN_FALL && !p.isFallFlying();
+	}
+
+	/**
+	 * Falling with a mace on the hotbar: a dive is under way, even before the
+	 * fall is deep enough to smash. Any pre-swap now would reset the charge
+	 * the smash needs, so the hit decides alone.
+	 */
+	private boolean diving()
+	{
+		LocalPlayer p = mc.player;
+		if(p.onGround() || p.isFallFlying() || p.getDeltaMovement().y >= 0
+			|| !(maceDive.on() || spearDive.on()))
+			return false;
+		for(int i = 0; i < 9; i++)
+			if(Weapons.kind(p.getInventory().getItem(i)) == Kind.MACE)
+				return true;
+		return false;
+	}
+
+	/** The mace slot the hit-phase decision picks mid-dive, or -1. */
+	private int diveSlot(Entity target)
+	{
+		if(!smashFall())
+			return -1;
+		int slot = choose(target, Phase.HIT);
+		return slot >= 0 && Weapons.kind(
+			mc.player.getInventory().getItem(slot)) == Kind.MACE ? slot : -1;
 	}
 
 	/** Highest-value hotbar item that can still reach the target. */
@@ -644,9 +685,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 		return mc.player.getInventory().getSelectedSlot();
 	}
 
+	/** Reach when {@code slot} is swapped in for the hit (see Weapons). */
 	private double reachOf(int slot)
 	{
-		return Weapons.reachWith(mc.player,
+		return Weapons.swapReach(mc.player, mc.player.getMainHandItem(),
 			mc.player.getInventory().getItem(slot));
 	}
 
@@ -658,9 +700,16 @@ public final class AttributeSwap extends Module implements AttackAssist
 		return false;
 	}
 
+	/** True while a swapped-in item is held, before swapping back. */
+	public boolean isMidSwap()
+	{
+		return isEnabled() && swappedSlot >= 0;
+	}
+
 	private void select(int slot)
 	{
-		if(slot < 0 || slot > 8 || slot == selected())
+		if(slot < 0 || slot > 8 || slot == selected()
+			|| com.baseline.client.combat.TickActions.placed())
 			return;
 		// swapping onto the original slot simply ends the swap
 		if(swappedSlot >= 0 && slot == originSlot)

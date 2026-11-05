@@ -3,8 +3,21 @@
 Fabric client for Minecraft **1.21.11, 26.1.x, 26.2 and 26.3**. Every
 version is built from one codebase, and each version gets its own jar.
 
-Modules: **TBot** (trigger bot) and **AttributeSwap** (same-tick item swap),
-plus a click GUI and a HUD.
+Modules: **TBot** (trigger bot), **AttributeSwap** (same-tick item swap),
+**JumpReset** (jump on the knockback tick) and **WebAura** (cobweb where your
+crosshair already points), plus a click GUI and a HUD.
+
+WebAura never rotates you. It only clicks the exact block and face under your
+crosshair, from the hotbar (no inventory clicks), never in a tick with an
+attack, and never switches back in the same tick as the click. Anti-cheats
+re-cast every placement after your next movement packet; "Movement-safe" does
+the same cast first, from where you will be, and skips clicks that would miss
+or be out of reach.
+
+JumpReset never moves the player itself. It taps the real jump key in the
+normal input step on the tick the knockback arrives, so vanilla does the jump
+(ground check, jump delay, sprint push) exactly like a player pressing space
+at that moment. It only jumps when that helps: sprinting and pushed backwards.
 
 ## Using it
 
@@ -39,6 +52,15 @@ the modules end to end:
 - AttributeSwap: Simple swap (sword damage, stick takes the wear), Smart
   enchant pick (Sharpness), mace dive smash, shield hold, shield breaker
   (axe in, knock-out seen, sword resumes) and stun slam (axe, then mace).
+- While aiming: holds the stronger weapon, axe for shields, and dives
+  (mace and spear→mace) still swap on the hit tick.
+- JumpReset: a zombie hits the player with real knockback; checks the jump
+  lands on that tick, reduces pushback, never jumps when not sprinting and
+  never leaves the jump key stuck.
+- WebAura: webs a target's cell under the crosshair and the server-side
+  post-move re-cast agrees; skips a max-reach click; skips a click that a
+  sideways push would break (and shows that same click failing the re-cast
+  when Movement-safe is off).
 - Screenshots of the GUI and HUD.
 
 Vanilla only lets axes disable *player* shields, so the shield tests
