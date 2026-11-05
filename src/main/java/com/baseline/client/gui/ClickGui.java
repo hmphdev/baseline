@@ -16,9 +16,11 @@ import com.baseline.client.module.ModuleManager;
 import com.baseline.client.setting.Choice;
 import com.baseline.client.setting.Setting;
 import com.baseline.client.setting.Slider;
+import com.baseline.client.setting.Text;
 import com.baseline.client.setting.Toggle;
 import com.mojang.blaze3d.platform.InputConstants;
 
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 
@@ -43,6 +45,8 @@ public final class ClickGui extends UiScreen
 	/** Module waiting for a key press, or the GUI key itself when null+flag. */
 	private Module binding;
 	private boolean bindingGuiKey;
+	/** Text setting being typed into, if any. */
+	private Text editing;
 	private String hover;
 	private String tipText;
 	private long tipSince;
@@ -259,6 +263,11 @@ public final class ClickGui extends UiScreen
 			{
 				c.text(s.name(), ix, ty, nameColor, false);
 				toggleSwitch(c, s, t.on(), right - 14, y + (sh - 8) / 2);
+			}else if(s instanceof Text tx)
+			{
+				c.text(s.name(), ix, ty, nameColor, false);
+				textField(c, tx, ix + c.textWidth(s.name()) + 6, right,
+					y + 2, y + rh - 2, ty, over);
 			}else if(s instanceof Slider sl)
 			{
 				c.text(s.name(), ix, ty, nameColor, false);
@@ -288,6 +297,29 @@ public final class ClickGui extends UiScreen
 			rows.add(new Row(ix, y, x + w, y + sh, null, m, null, "bind"));
 		if(over)
 			hover = "Click, then press a key. Esc or Backspace clears it.";
+	}
+	
+	/** Input box from x1 to x2; shows the end of long text, and a caret. */
+	private void textField(Canvas c, Text t, int x1, int x2, int y1, int y2,
+		int ty, boolean over)
+	{
+		boolean active = editing == t;
+		c.roundRect(x1, y1, x2, y2, 2, active || over ? Theme.TRACK
+			: Theme.CHIP);
+		if(active)
+			c.outline(x1, y1, x2, y2, Theme.alpha(Theme.ACCENT, 0xC0));
+		int room = x2 - x1 - 8;
+		String v = t.get();
+		boolean empty = v.isEmpty();
+		String shown = empty ? (active ? "" : t.placeholder()) : v;
+		while(c.textWidth(shown) > room && shown.length() > 1)
+			shown = shown.substring(1);
+		c.text(shown, x1 + 4, ty, empty ? Theme.TEXT_DIM : Theme.TEXT, false);
+		if(active && System.currentTimeMillis() / 500 % 2 == 0)
+		{
+			int cx = x1 + 4 + c.textWidth(empty ? "" : shown);
+			c.fill(cx, ty - 1, cx + 1, ty + c.lineHeight() - 1, Theme.ACCENT);
+		}
 	}
 	
 	private void toggleSwitch(Canvas c, Object key, boolean on, int x, int y)
@@ -431,6 +463,11 @@ public final class ClickGui extends UiScreen
 	public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick)
 	{
 		double mx = e.x(), my = e.y();
+		if(editing != null)
+		{
+			editing = null;
+			Baseline.config().markDirty();
+		}
 		int button = e.button();
 		for(int i = rows.size() - 1; i >= 0; i--)
 		{
@@ -468,6 +505,8 @@ public final class ClickGui extends UiScreen
 		Setting<?> s = r.setting();
 		if(s instanceof Toggle t)
 			t.flip();
+		else if(s instanceof Text tx)
+			editing = tx;
 		else if(s instanceof Choice<?> ch)
 			ch.cycle(button == 1 ? -1 : 1);
 		else if(s instanceof Slider sl)
@@ -568,6 +607,25 @@ public final class ClickGui extends UiScreen
 		boolean clear =
 			key == InputConstants.KEY_ESCAPE
 			|| key == InputConstants.KEY_BACKSPACE;
+		if(editing != null)
+		{
+			String v = editing.get();
+			if(key == InputConstants.KEY_BACKSPACE)
+			{
+				if(!v.isEmpty())
+					editing.set(v.substring(0, v.offsetByCodePoints(v.length(),
+						-1)));
+			}else if(e.isPaste())
+				editing.set(v + net.minecraft.client.Minecraft.getInstance()
+					.keyboardHandler.getClipboard());
+			else if(key == InputConstants.KEY_ESCAPE
+				|| key == InputConstants.KEY_RETURN
+				|| key == InputConstants.KEY_NUMPADENTER)
+				editing = null;
+			Baseline.config().markDirty();
+			// typing never reaches other key handling (e.g. the GUI key)
+			return true;
+		}
 		if(binding != null)
 		{
 			binding.setKey(clear ? Keys.NONE : key);
@@ -589,6 +647,22 @@ public final class ClickGui extends UiScreen
 			return true;
 		}
 		return super.keyPressed(e);
+	}
+	
+	@Override
+	public boolean charTyped(CharacterEvent e)
+	{
+		if(editing == null)
+			return super.charTyped(e);
+		editing.set(editing.get() + e.codepointAsString());
+		Baseline.config().markDirty();
+		return true;
+	}
+	
+	/** The text setting being typed into (for tests). */
+	public Text editing()
+	{
+		return editing;
 	}
 	
 	@Override

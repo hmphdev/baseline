@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Random;
 
 import com.baseline.client.Baseline;
+import com.baseline.client.combat.Gauss;
 import com.baseline.client.combat.AttackAssist;
 import com.baseline.client.combat.AutoAttacker;
 import com.baseline.client.combat.Descent;
@@ -138,13 +139,15 @@ public final class TBot extends Module implements AutoAttacker
 		"Highest click rate.", 11, 1, 20, 0.5))
 		.visibleWhen(() -> timing.is(Timing.CPS));
 	private final Slider jitter = add(new Slider("Jitter",
-		"Randomizes hit timing. CPS: +- this much around each click."
-			+ " Cooldown: up to this much extra after the charge is full"
-			+ " (hitting earlier would waste the charge).",
+		"Randomizes hit timing on a bell curve. CPS: up to +- this much"
+			+ " around each click. Cooldown: up to this much extra after the"
+			+ " charge is full, usually a bit under half (hitting earlier would"
+			+ " waste the charge).",
 		40, 0, 300, 10).unit("ms"));
 
 	private final Slider reaction = add(new Slider("Reaction",
-		"Random delay up to this long before the first hit on a new target.",
+		"Delay before the first hit on a new target, up to this long (bell"
+			+ " curve, usually a bit under half).",
 		100, 0, 300, 10).unit("ms"));
 	private final Slider skipChance = add(new Slider("Skip chance",
 		"Chance to let an attack opportunity pass, like a human hesitating.",
@@ -434,11 +437,10 @@ public final class TBot extends Module implements AutoAttacker
 		{
 			double lo = Math.min(minCps.value(), maxCps.value());
 			double hi = Math.max(minCps.value(), maxCps.value());
-			double cps = lo + random.nextDouble() * (hi - lo);
+			double cps = Gauss.within(random, lo, hi);
 			long interval = (long)(1e9 / cps);
-			int j = jitter.intValue();
-			long spread = j <= 0 ? 0
-				: (random.nextInt(2 * j + 1) - j) * 1_000_000L;
+			long spread =
+				(long)(Gauss.spread(random, jitter.intValue()) * 1_000_000L);
 			// never closer than one tick, never negative
 			nextClickNanos = System.nanoTime()
 				+ Math.max(50_000_000L, interval + spread);
@@ -447,13 +449,12 @@ public final class TBot extends Module implements AutoAttacker
 
 	private long jitterNanos()
 	{
-		int ms = jitter.intValue();
-		return ms <= 0 ? 0 : random.nextInt(ms + 1) * 1_000_000L;
+		return (long)(Gauss.delay(random, jitter.intValue()) * 1_000_000L);
 	}
 
 	private int rollTicks(double maxMs)
 	{
-		return maxMs <= 0 ? 0 : (int)Math.round(random.nextDouble() * maxMs / 50);
+		return (int)Math.round(Gauss.delay(random, maxMs) / 50);
 	}
 
 	// --------------------------------------------------------- smash / crit

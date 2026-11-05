@@ -103,4 +103,28 @@ public final class Compat
 	{
 		Minecraft.getInstance().resizeGui();
 	}
+
+	/**
+	 * Draws on top of every screen that matches, after it has rendered.
+	 */
+	public static void screenOverlay(
+		java.util.function.Predicate<Screen> which, Consumer<Canvas> painter)
+	{
+		net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT
+			.register((client, screen, w, h) -> {
+				if(which.test(screen))
+					net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
+						.afterExtract(screen).register((s, g, mx, my, delta) ->
+							painter.accept(Hud.canvas(g)));
+			});
+	}
+
+	/** Shift-clicks a slot of the open container. */
+	public static void quickMove(int slot)
+	{
+		Minecraft mc = Minecraft.getInstance();
+		mc.gameMode.handleContainerInput(mc.player.containerMenu.containerId,
+			slot, 0, net.minecraft.world.inventory.ContainerInput.QUICK_MOVE,
+			mc.player);
+	}
 }

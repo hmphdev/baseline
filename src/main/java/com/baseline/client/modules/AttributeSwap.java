@@ -3,6 +3,7 @@ package com.baseline.client.modules;
 import java.util.Random;
 
 import com.baseline.client.Baseline;
+import com.baseline.client.combat.Gauss;
 import com.baseline.client.combat.AttackAssist;
 import com.baseline.client.combat.AutoAttacker;
 import com.baseline.client.combat.Descent;
@@ -137,7 +138,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final Toggle swapBack = add(new Toggle("Swap back",
 		"Return to the previous slot after the hit.", true));
 	private final Slider swapBackDelay = add(new Slider("Swap-back delay",
-		"Ticks before returning. A little random spread is added.", 1, 0, 20,
+		"Ticks before returning. A little random spread (bell curve) is added.", 1, 0, 20,
 		1).unit("t")).visibleWhen(swapBack::on);
 
 	private final Toggle shieldBreaker = add(new Toggle("Shield breaker",
@@ -647,7 +648,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 		breakTick = shields.now();
 		// a retry before the result could arrive would be blind
 		int base = Math.max(retrySpacing.intValue(), Reach.pingTicks() + 2);
-		breakRest = base + random.nextInt(base / 2 + 1);
+		breakRest = base + Gauss.ticks(random, base / 2);
 	}
 
 	private void maybeArmStun(Entity target)
@@ -761,7 +762,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 		swappedSlot = slot;
 		int delay = swapBackDelay.intValue();
 		returnAt = shields.now() + delay
-			+ (delay > 0 ? random.nextInt(delay / 2 + 2) : 0);
+			+ (delay > 0 ? Gauss.ticks(random, delay / 2 + 1) : 0);
 	}
 
 	private void returnNow()

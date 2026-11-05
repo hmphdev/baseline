@@ -16,6 +16,8 @@ import com.baseline.client.modules.AntiWeb;
 import com.baseline.client.modules.ChestESP;
 import com.baseline.client.modules.MobESP;
 import com.baseline.client.modules.Nametags;
+import com.baseline.client.modules.EnchantCracker;
+import com.baseline.client.modules.XRay;
 import com.baseline.client.modules.ItemESP;
 import com.baseline.client.modules.PlayerESP;
 import com.baseline.client.compat.View;
@@ -84,6 +86,21 @@ public final class BaselineClientTest implements FabricClientGameTest
 			runRemote(remote);
 			return;
 		}
+		if("xray".equals(System.getenv("BASELINE_ONLY")))
+		{
+			try
+			{
+				testXRayWorld();
+			}finally
+			{
+				log("==== SUMMARY ====");
+				results.forEach(BaselineClientTest::log);
+			}
+			if(results.stream().anyMatch(r -> r.startsWith("FAIL")))
+				throw new AssertionError("Some Baseline checks failed, see log");
+			return;
+		}
+		boolean fullRun = false;
 		try(TestSingleplayerContext sp = ctx.worldBuilder()
 			.adjustSettings(state -> {
 				var all = new ArrayList<>(state.getNormalPresetList());
@@ -113,6 +130,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 			if("esp".equals(System.getenv("BASELINE_ONLY")))
 			{
 				testEsp();
+				return;
+			}
+			if("enchant".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testEnchantCracker();
 				return;
 			}
 			if("gui".equals(System.getenv("BASELINE_ONLY")))
@@ -147,9 +169,14 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testDive("Spear dive (on hit): spear reach, mace smash", "HIT", true);
 			testDive("While aiming: spear dive", "AIM", true);
 			testEsp();
+			testEnchantCracker();
 			screenshots();
+			fullRun = true;
 		}finally
 		{
+			// XRay needs a real (not flat) world, generated from a seed
+			if(fullRun)
+				testXRayWorld();
 			log("==== SUMMARY ====");
 			results.forEach(BaselineClientTest::log);
 		}
@@ -192,6 +219,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 		try
 		{
 			ctx.waitTicks(40);
+			if("xray".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testXRayRemote();
+				return;
+			}
 			cmd("gamerule doMobSpawning false");
 			cmd("gamerule doDaylightCycle false");
 			cmd("time set noon");
@@ -219,6 +251,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 			}
 			if(only == null || only.contains("move"))
 				testJumpReset();
+			if(only == null || only.contains("enchant"))
+				testEnchantCracker();
 			if(only == null || only.contains("web"))
 			{
 				testWebAura();
@@ -1449,6 +1483,707 @@ public final class BaselineClientTest implements FabricClientGameTest
 			r);
 	}
 	
+	/**
+	 * XRay in a normal world with a fixed seed. Normal mode must find exactly
+	 * the ores the client has. World seed mode re-runs ore generation from
+	 * the seed with every ore the client sees treated as stone (what Paper's
+	 * anti-xray sends), and must land on the ores the server really
+	 * generated.
+	 */
+	private void testXRayWorld()
+	{
+		ctx.runOnClient(mc -> mc.options.renderDistance().set(4));
+		try(TestSingleplayerContext sp = ctx.worldBuilder()
+			.adjustSettings(state -> {
+				var all = new ArrayList<>(state.getNormalPresetList());
+				all.addAll(state.getAltPresetList());
+				all.stream().filter(e -> e.preset() != null
+					&& e.preset().is(WorldPresets.NORMAL)).findFirst()
+					.ifPresent(state::setWorldType);
+				state.setSeed("baseline-xray");
+			}).create())
+		{
+			server = sp.getServer();
+			ctx.waitTicks(40);
+			cmd("gamerule doMobSpawning false");
+			cmd("time set noon");
+			cmd("effect give @a resistance infinite 255 true");
+			cmd("effect give @a night_vision infinite 0 true");
+			// stand still in the air so the chunks around stay put
+			cmd("gamemode creative @a");
+			ctx.runOnClient(mc -> mc.player.getAbilities().flying = true);
+			ctx.waitTicks(100);
+			
+			// --- normal mode: exactly the client's ore blocks
+			module(XRay.class, x -> {
+				set(x, "World seed", false);
+				set(x, "Range", 64.0);
+				set(x, "Max shown", 1000.0);
+				for(com.baseline.client.xray.OreKind k
+					: com.baseline.client.xray.OreKind.values())
+					set(x, k.toString(), true);
+				x.setEnabled(true);
+			});
+			ctx.waitTicks(60);
+			String normal = ctx.computeOnClient(mc -> {
+				XRay x = Baseline.modules().get(XRay.class);
+				int cx = mc.player.getBlockX() >> 4,
+					cz = mc.player.getBlockZ() >> 4;
+				List<BlockPos> found =
+					x.oresIn(cx, cz, com.baseline.client.xray.OreKind.COAL);
+				int real = 0;
+				var chunk = mc.level.getChunk(cx, cz);
+				for(int y = mc.level.getMinY(); y < mc.level.getMinY()
+					+ mc.level.getHeight(); y++)
+					for(int bx = 0; bx < 16; bx++)
+						for(int bz = 0; bz < 16; bz++)
+							if(com.baseline.client.xray.OreKind.of(chunk
+								.getBlockState(new BlockPos((cx << 4) + bx, y,
+									(cz << 4) + bz))) == com.baseline.client.xray.OreKind.COAL)
+								real++;
+				return found.size() + " " + real + " shown " + x.count();
+			});
+			String[] np = normal.split(" ");
+			pass("XRay: finds every coal ore in the chunk",
+				np[0].equals(np[1]) && Integer.parseInt(np[0]) > 0,
+				"found " + np[0] + ", chunk has " + np[1] + ", drawing "
+					+ np[3]);
+			
+			// --- seed mode: rebuild the ores from the seed
+			module(XRay.class, x -> {
+				set(x, "Seed", "");
+				set(x, "World seed", true);
+			});
+			ctx.waitFor(mc -> com.baseline.client.xray.OreSim.ready()
+				|| com.baseline.client.xray.OreSim.error() != null, 1200);
+			String err = com.baseline.client.xray.OreSim.error();
+			pass("XRay seed: vanilla worldgen data loads",
+				err == null && com.baseline.client.xray.OreSim
+					.oreFeatures(net.minecraft.world.level.Level.OVERWORLD) > 10,
+				err != null ? err : com.baseline.client.xray.OreSim
+					.oreFeatures(net.minecraft.world.level.Level.OVERWORLD)
+					+ " ore features");
+			ctx.waitFor(mc -> Baseline.modules().get(XRay.class)
+				.chunkCount() >= 25, 1200);
+			// veins come from a background thread, a bit later
+			ctx.waitFor(mc -> {
+				XRay x = Baseline.modules().get(XRay.class);
+				return x.veinChunkCount() >= x.chunkCount();
+			}, 2400);
+			ctx.waitTicks(20);
+			
+			int[] chunk = ctx.computeOnClient(mc -> new int[]{
+				mc.player.getBlockX() >> 4, mc.player.getBlockZ() >> 4});
+			XRayScore sc = xrayScore(chunk);
+			for(String line : sc.lines())
+				log("xray " + line);
+			pass("XRay seed: diamonds match the real world",
+				sc.recall("Diamond") >= 0.95 && sc.precision("Diamond") >= 0.95,
+				sc.summary("Diamond"));
+			pass("XRay seed: gold, redstone, lapis, emerald match",
+				sc.recall("Gold") >= 0.95 && sc.recall("Redstone") >= 0.95
+					&& sc.recall("Lapis") >= 0.9
+					&& sc.precision("Gold") >= 0.95
+					&& sc.precision("Redstone") >= 0.95,
+				sc.summary("Gold") + "; " + sc.summary("Redstone") + "; "
+					+ sc.summary("Lapis") + "; " + sc.summary("Emerald"));
+			// coal is the most common ore, so it is the one most often
+			// overlapped by a neighbour chunk's features, whose order the
+			// seed doesn't decide: a few percent are missed, almost none
+			// are shown where there are none
+			pass("XRay seed: coal matches", sc.recall("Coal") >= 0.93
+				&& sc.precision("Coal") >= 0.97, sc.summary("Coal"));
+			pass("XRay seed: iron and copper (with the big veins) match",
+				sc.recall("Iron") >= 0.95 && sc.precision("Iron") >= 0.95
+					&& sc.recall("Copper") >= 0.95
+					&& sc.precision("Copper") >= 0.95,
+				sc.summary("Iron") + "; " + sc.summary("Copper"));
+			double us = ctx.computeOnClient(mc ->
+				Baseline.modules().get(XRay.class).microsPerChunk());
+			pass("XRay seed: a chunk takes under 5 ms", us > 0 && us < 5000,
+				String.format(java.util.Locale.ROOT, "%.0f us per chunk", us));
+			
+			// dug-out ores disappear
+			String dug = ctx.computeOnClient(mc -> {
+				XRay x = Baseline.modules().get(XRay.class);
+				List<BlockPos> d = x.oresIn(chunk[0], chunk[1],
+					com.baseline.client.xray.OreKind.COAL);
+				return d.isEmpty() ? "none" : d.get(0).getX() + " "
+					+ d.get(0).getY() + " " + d.get(0).getZ();
+			});
+			if(!dug.equals("none"))
+			{
+				String[] c = dug.split(" ");
+				BlockPos p = new BlockPos(Integer.parseInt(c[0]),
+					Integer.parseInt(c[1]), Integer.parseInt(c[2]));
+				// only the nearest are drawn: look at just this kind, close
+				module(XRay.class, x -> {
+					for(com.baseline.client.xray.OreKind k
+						: com.baseline.client.xray.OreKind.values())
+						set(x, k.toString(),
+							k == com.baseline.client.xray.OreKind.COAL);
+				});
+				cmd("tp @a " + p.getX() + " " + (p.getY() + 3) + " "
+					+ p.getZ());
+				ctx.waitTicks(25);
+				boolean before = ctx.computeOnClient(mc ->
+					Baseline.modules().get(XRay.class).isShown(p));
+				cmd("setblock " + dug + " air");
+				ctx.waitTicks(25);
+				boolean after = ctx.computeOnClient(mc ->
+					Baseline.modules().get(XRay.class).isShown(p));
+				pass("XRay seed: a mined ore is no longer shown",
+					before && !after, "shown before " + before + ", after "
+						+ after);
+			}
+			module(XRay.class, x -> x.setEnabled(false));
+		}finally
+		{
+			ctx.runOnClient(mc -> mc.options.renderDistance().set(2));
+		}
+	}
+	
+	/**
+	 * XRay against a real Paper server with anti-xray on: the client's ore
+	 * blocks are mostly fakes, seed mode's ores are checked one by one on
+	 * the server over RCON.
+	 */
+	private void testXRayRemote()
+	{
+		ctx.runOnClient(mc -> mc.options.renderDistance().set(4));
+		try
+		{
+			cmd("gamerule doMobSpawning false");
+			cmd("time set noon");
+			cmd("gamemode creative @a");
+			ctx.runOnClient(mc -> mc.player.getAbilities().flying = true);
+			String seedReply = rcon.command("seed");
+			String seedText = seedReply.replaceAll("[^-0-9]", "");
+			log("server seed: " + seedReply.strip());
+			ctx.waitTicks(100);
+			
+			module(XRay.class, x -> {
+				set(x, "World seed", false);
+				set(x, "Range", 64.0);
+				set(x, "Max shown", 1000.0);
+				for(com.baseline.client.xray.OreKind k
+					: com.baseline.client.xray.OreKind.values())
+					set(x, k.toString(), true);
+				x.setEnabled(true);
+			});
+			ctx.waitTicks(80);
+			List<BlockPos> sent = remoteDiamonds();
+			int[] sentReal = checkDiamonds(sent, 40);
+			log("normal mode: " + sent.size() + " diamond ore blocks sent, "
+				+ sentReal[0] + " of " + sentReal[1] + " sampled are real");
+			
+			module(XRay.class, x -> {
+				set(x, "Seed", seedText);
+				set(x, "World seed", true);
+			});
+			ctx.waitFor(mc -> com.baseline.client.xray.OreSim.ready()
+				|| com.baseline.client.xray.OreSim.error() != null, 1200);
+			ctx.waitFor(mc -> Baseline.modules().get(XRay.class)
+				.chunkCount() >= 25, 1200);
+			ctx.waitTicks(20);
+			List<BlockPos> predicted = remoteDiamonds();
+			int[] real = checkDiamonds(predicted, 60);
+			pass("XRay seed vs Paper anti-xray: predicted diamonds are real",
+				real[1] >= 10 && real[0] >= real[1] * 0.9,
+				real[0] + " of " + real[1] + " checked on the server are"
+					+ " diamond ore (" + predicted.size() + " predicted; the"
+					+ " server sent " + sent.size() + ", " + sentReal[0] + "/"
+					+ sentReal[1] + " of those real)");
+			// iron, including the big veins (raw iron blocks too)
+			ctx.waitFor(mc -> {
+				XRay x = Baseline.modules().get(XRay.class);
+				return x.veinChunkCount() >= 25;
+			}, 2400);
+			List<BlockPos> iron = remoteOres(
+				com.baseline.client.xray.OreKind.IRON);
+			int[] ironReal = checkBlocks(iron, 60, "#minecraft:iron_ores",
+				"minecraft:raw_iron_block");
+			pass("XRay seed vs Paper anti-xray: predicted iron is real",
+				ironReal[1] >= 10 && ironReal[0] >= ironReal[1] * 0.9,
+				ironReal[0] + " of " + ironReal[1] + " checked are iron ("
+					+ iron.size() + " predicted, veins included)");
+			module(XRay.class, x -> x.setEnabled(false));
+		}finally
+		{
+			ctx.runOnClient(mc -> mc.options.renderDistance().set(2));
+		}
+	}
+	
+	private List<BlockPos> remoteOres(com.baseline.client.xray.OreKind kind)
+	{
+		return ctx.computeOnClient(mc -> {
+			XRay x = Baseline.modules().get(XRay.class);
+			int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4;
+			List<BlockPos> out = new ArrayList<>();
+			for(int dx = -2; dx <= 2; dx++)
+				for(int dz = -2; dz <= 2; dz++)
+					out.addAll(x.oresIn(cx + dx, cz + dz, kind));
+			return out;
+		});
+	}
+	
+	/** {matching, checked} over an even sample, any of the given blocks. */
+	private int[] checkBlocks(List<BlockPos> list, int max, String... blocks)
+	{
+		int real = 0, checked = 0;
+		int step = Math.max(1, list.size() / max);
+		for(int i = 0; i < list.size() && checked < max; i += step)
+		{
+			BlockPos p = list.get(i);
+			checked++;
+			for(String b : blocks)
+				if(rcon.command("execute if block " + p.getX() + " " + p.getY()
+					+ " " + p.getZ() + " " + b).contains("passed"))
+				{
+					real++;
+					break;
+				}
+		}
+		return new int[]{real, checked};
+	}
+	
+	/** Diamond ores XRay knows within 2 chunks of the player. */
+	private List<BlockPos> remoteDiamonds()
+	{
+		return ctx.computeOnClient(mc -> {
+			XRay x = Baseline.modules().get(XRay.class);
+			int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4;
+			List<BlockPos> out = new ArrayList<>();
+			for(int dx = -2; dx <= 2; dx++)
+				for(int dz = -2; dz <= 2; dz++)
+					out.addAll(x.oresIn(cx + dx, cz + dz,
+						com.baseline.client.xray.OreKind.DIAMOND));
+			return out;
+		});
+	}
+	
+	/** {real, checked}: asks the server about an even sample of blocks. */
+	private int[] checkDiamonds(List<BlockPos> list, int max)
+	{
+		int real = 0, checked = 0;
+		int step = Math.max(1, list.size() / max);
+		for(int i = 0; i < list.size() && checked < max; i += step)
+		{
+			BlockPos p = list.get(i);
+			String r = rcon.command("execute if block " + p.getX() + " "
+				+ p.getY() + " " + p.getZ() + " #minecraft:diamond_ores");
+			checked++;
+			if(r.contains("passed"))
+				real++;
+		}
+		return new int[]{real, checked};
+	}
+	
+	/**
+	 * EnchantCracker, end to end: a real table, the item put in with real
+	 * clicks, the seed cracked from what the client was sent, then compared
+	 * with the player's real seed on the server, and a real button press
+	 * compared with the prediction. Each enchant changes the seed, so every
+	 * round is a fresh crack.
+	 */
+	private void testEnchantCracker()
+	{
+		BlockPos table = new BlockPos(0, -60, 9);
+		cmd("fill -3 -60 6 3 -58 12 air");
+		cmd("fill -6 -61 -6 6 -61 14 grass_block");
+		cmd("setblock 0 -60 9 enchanting_table");
+		cmd("tp @a 0.5 -60 6.5 0 30");
+		cmd("experience add @a 1000 levels");
+		cmd("clear @a");
+		module(EnchantCracker.class, m -> m.setEnabled(true));
+		Object[][] rounds = {
+			{"diamond_sword", 2, 15}, {"diamond_pickaxe", 1, 15},
+			{"book", 2, 15}, {"bow", 0, 8}, {"iron_chestplate", 2, 4},
+			{"diamond_axe", 2, 15}, {"fishing_rod", 2, 12},
+			{"golden_helmet", 1, 15}};
+		int ok = 0;
+		for(Object[] r : rounds)
+			if(enchantRound(table, (String)r[0], (Integer)r[1],
+				(Integer)r[2]))
+				ok++;
+		pass("EnchantCracker: every predicted enchant matches the real one",
+			ok == rounds.length, ok + " of " + rounds.length + " rounds exact");
+		module(EnchantCracker.class, m -> m.setEnabled(false));
+		ctx.setScreen(() -> null);
+		cmd("clear @a");
+		cmd("fill -3 -60 6 3 -58 12 air");
+	}
+	
+	/** Places this many bookshelves around the table (vanilla's spots). */
+	private void bookshelves(BlockPos t, int n)
+	{
+		cmd("fill " + (t.getX() - 2) + " " + t.getY() + " " + (t.getZ() - 2)
+			+ " " + (t.getX() + 2) + " " + (t.getY() + 1) + " " + (t.getZ() + 2)
+			+ " air replace bookshelf");
+		int placed = 0;
+		for(int dy = 0; dy <= 1 && placed < n; dy++)
+			for(int dx = -2; dx <= 2 && placed < n; dx++)
+				for(int dz = -2; dz <= 2 && placed < n; dz++)
+				{
+					if(Math.abs(dx) != 2 && Math.abs(dz) != 2)
+						continue;
+					// keep the side facing the player open
+					if(dz == -2 && Math.abs(dx) <= 1)
+						continue;
+					cmd("setblock " + (t.getX() + dx) + " " + (t.getY() + dy)
+						+ " " + (t.getZ() + dz) + " bookshelf");
+					placed++;
+				}
+	}
+	
+	private boolean enchantRound(BlockPos table, String item, int button,
+		int shelves)
+	{
+		bookshelves(table, shelves);
+		cmd("item replace entity @a hotbar.0 with minecraft:" + item);
+		cmd("item replace entity @a hotbar.1 with minecraft:lapis_lazuli 64");
+		ctx.waitTicks(5);
+		// a real right click on the table
+		ctx.runOnClient(mc -> {
+			mc.player.getInventory().setSelectedSlot(0);
+			mc.gameMode.useItemOn(mc.player,
+				net.minecraft.world.InteractionHand.MAIN_HAND,
+				new net.minecraft.world.phys.BlockHitResult(
+					net.minecraft.world.phys.Vec3.atCenterOf(table),
+					net.minecraft.core.Direction.UP, table, false));
+		});
+		await(mc -> Compat.screen() instanceof
+			net.minecraft.client.gui.screens.inventory.EnchantmentScreen, 100);
+		// shift-click the item and the lapis in, like a player
+		ctx.runOnClient(mc -> {
+			Compat.quickMove(29);
+			Compat.quickMove(30);
+		});
+		boolean cracked = await(mc -> {
+			EnchantCracker.State st =
+				Baseline.modules().get(EnchantCracker.class).state();
+			return st.offers() != null && st.offers().item().is(itemOf(item))
+				&& (st.seed() != null || st.candidates() > 0
+					|| st.status().startsWith("No seed"));
+		}, 400);
+		EnchantCracker.State st = ctx.computeOnClient(mc ->
+			Baseline.modules().get(EnchantCracker.class).state());
+		int firstCandidates = st.candidates();
+		// several seeds fit: show the table other items (the seed stays the
+		// same until an enchant), like a player would, then put it back
+		String[] probes = {"golden_sword", "book", "golden_pickaxe"};
+		for(int p = 0; p < probes.length && st.seed() == null; p++)
+		{
+			String probe = probes[p].equals(item) ? "iron_hoe" : probes[p];
+			cmd("item replace entity @a hotbar.2 with minecraft:" + probe);
+			ctx.waitTicks(3);
+			ctx.runOnClient(mc -> Compat.quickMove(0));
+			ctx.waitTicks(3);
+			moveIn(probe);
+			await(mc -> {
+				EnchantCracker.State s2 =
+					Baseline.modules().get(EnchantCracker.class).state();
+				return s2.offers() != null && s2.offers().item().is(itemOf(probe))
+					&& !s2.status().startsWith("Cracking");
+			}, 400);
+			ctx.runOnClient(mc -> Compat.quickMove(0));
+			ctx.waitTicks(3);
+			cmd("clear @a minecraft:" + probe);
+			moveIn(item);
+			await(mc -> {
+				EnchantCracker.State s2 =
+					Baseline.modules().get(EnchantCracker.class).state();
+				return s2.offers() != null && s2.offers().item().is(itemOf(item))
+					&& !s2.status().startsWith("Cracking");
+			}, 400);
+			st = ctx.computeOnClient(mc ->
+				Baseline.modules().get(EnchantCracker.class).state());
+		}
+		int real = realEnchantSeed();
+		String predicted = st.results().size() > button
+			? sorted(EnchantCracker.describe(st.results().get(button))) : "";
+		String all = "";
+		for(int i = 0; i < st.results().size(); i++)
+			all += " [" + (i + 1) + "] "
+				+ EnchantCracker.describe(st.results().get(i));
+		ctx.waitTicks(2);
+		ctx.takeScreenshot("enchant-" + item);
+		// press the button for real
+		ctx.runOnClient(mc -> mc.gameMode.handleInventoryButtonClick(
+			mc.player.containerMenu.containerId, button));
+		ctx.waitTicks(10);
+		String got = ctx.computeOnClient(mc -> sorted(EnchantCracker.describe(
+			enchantsOf(mc.player.containerMenu.getSlot(0).getItem()))));
+		boolean seedOk = st.seed() != null && st.seed() == real;
+		boolean match = cracked && seedOk && !got.isEmpty()
+			&& got.equals(predicted);
+		pass("EnchantCracker: " + item + ", " + shelves + " shelves, button "
+			+ (button + 1), match, String.format(java.util.Locale.ROOT,
+				"cracked %s, real seed %08X, %d -> %d candidate(s); predicted"
+					+ " {%s}, got {%s};%s",
+				st.seed() == null ? "-" : String.format("%08X", st.seed()), real,
+				firstCandidates, st.candidates(), predicted, got, all));
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(5);
+		cmd("clear @a");
+		return match;
+	}
+	
+	private static net.minecraft.world.item.Item itemOf(String id)
+	{
+		return net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(
+			net.minecraft.resources.Identifier.withDefaultNamespace(id));
+	}
+	
+	/** Shift-clicks the first inventory slot holding this item. */
+	private void moveIn(String id)
+	{
+		ctx.runOnClient(mc -> {
+			var menu = mc.player.containerMenu;
+			for(int i = 2; i < menu.slots.size(); i++)
+				if(menu.getSlot(i).getItem().is(itemOf(id)))
+				{
+					Compat.quickMove(i);
+					return;
+				}
+		});
+		ctx.waitTicks(3);
+	}
+	
+	/** Waits until the condition holds; false if it never did. */
+	private boolean await(java.util.function.Predicate<net.minecraft.client.Minecraft> cond,
+		int ticks)
+	{
+		for(int i = 0; i < ticks; i++)
+		{
+			if(ctx.computeOnClient(cond::test))
+				return true;
+			ctx.waitTick();
+		}
+		return ctx.computeOnClient(cond::test);
+	}
+	
+	/** The player's real enchantment seed, from the server. */
+	private int realEnchantSeed()
+	{
+		if(rcon == null)
+			return server.computeOnServer(s -> s.getPlayerList().getPlayers()
+				.get(0).getEnchantmentSeed());
+		String name = ctx.computeOnClient(mc -> mc.getUser().getName());
+		String r = rcon.command("data get entity " + name + " XpSeed");
+		return Integer.parseInt(r.replaceAll(".*: ", "").trim());
+	}
+	
+	private static List<net.minecraft.world.item.enchantment.EnchantmentInstance>
+		enchantsOf(net.minecraft.world.item.ItemStack stack)
+	{
+		List<net.minecraft.world.item.enchantment.EnchantmentInstance> out =
+			new ArrayList<>();
+		for(var e : net.minecraft.world.item.enchantment.EnchantmentHelper
+			.getEnchantmentsForCrafting(stack).entrySet())
+			out.add(new net.minecraft.world.item.enchantment.EnchantmentInstance(
+				e.getKey(), e.getIntValue()));
+		return out;
+	}
+	
+	private static String sorted(String list)
+	{
+		if(list.isEmpty())
+			return "";
+		String[] parts = list.split(", ");
+		java.util.Arrays.sort(parts);
+		return String.join(", ", parts);
+	}
+	
+	private static long key(int x, int z)
+	{
+		return (long)x << 32 | z & 0xFFFFFFFFL;
+	}
+	
+	/** Predicted vs real ores per kind over fully decorated chunks. */
+	private record XRayScore(java.util.Map<String, int[]> counts,
+		List<String> lines)
+	{
+		/** counts: {predicted and real, predicted only, real only} */
+		double recall(String kind)
+		{
+			int[] c = counts.getOrDefault(kind, new int[3]);
+			return c[0] + c[2] == 0 ? 1 : c[0] / (double)(c[0] + c[2]);
+		}
+		
+		double precision(String kind)
+		{
+			int[] c = counts.getOrDefault(kind, new int[3]);
+			return c[0] + c[1] == 0 ? 1 : c[0] / (double)(c[0] + c[1]);
+		}
+		
+		String summary(String kind)
+		{
+			int[] c = counts.getOrDefault(kind, new int[3]);
+			return String.format(java.util.Locale.ROOT,
+				"%s %d real, %d hit, %d missed, %d extra", kind, c[0] + c[2],
+				c[0], c[2], c[1]);
+		}
+	}
+	
+	private XRayScore xrayScore(int[] center)
+	{
+		// predicted ores, by position
+		java.util.Map<Long, String> predicted = ctx.computeOnClient(mc -> {
+			XRay x = Baseline.modules().get(XRay.class);
+			java.util.Map<Long, String> out = new java.util.HashMap<>();
+			for(int dx = -4; dx <= 4; dx++)
+				for(int dz = -4; dz <= 4; dz++)
+					for(com.baseline.client.xray.OreKind k
+						: com.baseline.client.xray.OreKind.values())
+						for(BlockPos p : x.oresIn(center[0] + dx,
+							center[1] + dz, k))
+							out.put(p.asLong(), k.toString());
+			return out;
+		});
+		// which chunks were decorated
+		java.util.Set<Long> decorated = ctx.computeOnClient(mc -> {
+			XRay x = Baseline.modules().get(XRay.class);
+			java.util.Set<Long> out = new java.util.HashSet<>();
+			for(int dx = -4; dx <= 4; dx++)
+				for(int dz = -4; dz <= 4; dz++)
+					if(x.hasChunk(center[0] + dx, center[1] + dz))
+						out.add(key(center[0] + dx, center[1] + dz));
+			return out;
+		});
+		List<int[]> judged = new ArrayList<>();
+		for(int dx = -4; dx <= 4; dx++)
+			for(int dz = -4; dz <= 4; dz++)
+			{
+				boolean all = true;
+				for(int ax = -1; ax <= 1 && all; ax++)
+					for(int az = -1; az <= 1 && all; az++)
+						all = decorated.contains(key(center[0] + dx + ax,
+							center[1] + dz + az));
+				if(all)
+					judged.add(new int[]{center[0] + dx, center[1] + dz});
+			}
+		java.util.Map<Long, String> real = server.computeOnServer(s -> {
+			var level = s.overworld();
+			java.util.Map<Long, String> out = new java.util.HashMap<>();
+			BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+			for(int[] c : judged)
+				for(int y = level.getMinY(); y < level.getMinY()
+					+ level.getHeight(); y++)
+					for(int bx = 0; bx < 16; bx++)
+						for(int bz = 0; bz < 16; bz++)
+						{
+							m.set((c[0] << 4) + bx, y, (c[1] << 4) + bz);
+							var k = com.baseline.client.xray.OreKind
+								.of(level.getBlockState(m));
+							if(k != null)
+								out.put(m.asLong(), k.toString());
+						}
+			return out;
+		});
+		java.util.Map<String, int[]> counts = new java.util.TreeMap<>();
+		java.util.Set<Long> inJudged = new java.util.HashSet<>();
+		for(var e : real.entrySet())
+		{
+			int[] c = counts.computeIfAbsent(e.getValue(), k -> new int[3]);
+			if(e.getValue().equals(predicted.get(e.getKey())))
+				c[0]++;
+			else
+				c[2]++;
+		}
+		for(var e : predicted.entrySet())
+		{
+			BlockPos p = BlockPos.of(e.getKey());
+			boolean judgedChunk = judged.stream().anyMatch(
+				c -> c[0] == p.getX() >> 4 && c[1] == p.getZ() >> 4);
+			if(judgedChunk && !e.getValue().equals(real.get(e.getKey())))
+				counts.computeIfAbsent(e.getValue(), k -> new int[3])[1]++;
+		}
+		List<String> lines = new ArrayList<>();
+		lines.add(judged.size() + " chunks judged, " + decorated.size()
+			+ " decorated");
+		// where the misses are (debugging)
+		java.util.Map<String, Integer> missY = new java.util.TreeMap<>();
+		for(var e : real.entrySet())
+			if(!e.getValue().equals(predicted.get(e.getKey())))
+			{
+				BlockPos p = BlockPos.of(e.getKey());
+				String b = e.getValue() + " y" + Math.floorDiv(p.getY(), 32) * 32
+					+ " chunk " + (p.getX() >> 4) + "," + (p.getZ() >> 4);
+				missY.merge(b, 1, Integer::sum);
+			}
+		missY.forEach((k, v) -> lines.add("missed " + k + ": " + v));
+		if(System.getenv("BASELINE_XRAY_DEBUG") != null)
+			for(int[] c : new int[][]{{-3, 10}, {1, 12}})
+				lines.add("blocks in " + c[0] + "," + c[1] + ": "
+					+ server.computeOnServer(sv -> {
+						var level = sv.overworld();
+						java.util.Map<String, Integer> h = new java.util.TreeMap<>();
+						BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+						for(int y = -64; y < 140; y++)
+							for(int bx = 0; bx < 16; bx++)
+								for(int bz = 0; bz < 16; bz++)
+								{
+									var st = level.getBlockState(
+										m.set((c[0] << 4) + bx, y, (c[1] << 4) + bz));
+									String n = st.getBlock().getDescriptionId()
+										.replace("block.minecraft.", "");
+									if(n.matches("stone|deepslate|air|cave_air|"
+										+ ".*_ore|granite|diorite|andesite|tuff|dirt|"
+										+ "gravel|water|lava|grass_block|bedrock"))
+										continue;
+									h.merge(n, 1, Integer::sum);
+								}
+						return h.toString();
+					}));
+		for(String k : counts.keySet())
+			lines.add(new XRayScore(counts, List.of()).summary(k));
+		return new XRayScore(counts, lines);
+	}
+	
+	/**
+	 * TBot and AttributeSwap timings are bell curves: inside the bounds,
+	 * centred where intended, and the middle much more common than the
+	 * edges (a uniform spread would be flat).
+	 */
+	private void testGauss()
+	{
+		java.util.Random r = new java.util.Random(42);
+		int n = 20000, mid = 0, edge = 0;
+		double sum = 0, min = 1e9, max = -1e9;
+		for(int i = 0; i < n; i++)
+		{
+			double v = com.baseline.client.combat.Gauss.delay(r, 100);
+			sum += v;
+			min = Math.min(min, v);
+			max = Math.max(max, v);
+			if(v >= 40 && v < 50)
+				mid++;
+			if(v >= 90)
+				edge++;
+		}
+		double mean = sum / n;
+		pass("Gauss: delay is a bell curve in range",
+			min >= 0 && max <= 100 && Math.abs(mean - 46) < 3 && mid > 4 * edge,
+			String.format(java.util.Locale.ROOT,
+				"mean %.1f, range %.1f..%.1f, 40-50ms %d vs 90-100ms %d", mean,
+				min, max, mid, edge));
+		int inside = 0;
+		for(int i = 0; i < n; i++)
+		{
+			double v = com.baseline.client.combat.Gauss.spread(r, 40);
+			if(v < -40 || v > 40)
+				inside = -n;
+			else if(Math.abs(v) < 20)
+				inside++;
+		}
+		// a normal with sd = range/2 has ~68% within one sd (renormalized
+		// after cutting the tails: ~72%); uniform would give 50%
+		pass("Gauss: CPS spread is centred",
+			inside > n * 0.66 && inside < n * 0.78,
+			"within +-20ms: " + inside * 100 / n + "%");
+	}
+	
 	private void testHudLayout()
 	{
 		java.util.List<Class<? extends Module>> extra = java.util.List.of(
@@ -1549,6 +2284,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.takeScreenshot("baseline-hud");
 		testHudLayout();
 		testNametags();
+		testGauss();
 		ctx.runOnClient(mc -> {
 			ClickGui.expand(Baseline.modules().get(AttributeSwap.class));
 			ClickGui.expand(Baseline.modules().get(HudModule.class));

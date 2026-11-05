@@ -6,8 +6,16 @@ version is built from one codebase, and each version gets its own jar.
 Modules: **TBot** (trigger bot), **AttributeSwap** (same-tick item swap),
 **JumpReset** (jump on the knockback tick), **WebAura** (cobweb where your
 crosshair already points), **AntiWeb** (breaks webs put on you) and ESP
-(**PlayerESP**, **MobESP**, **ItemESP**, **ChestESP**), **Nametags** (hides
-name tags: only yours, or everyone's), plus a click GUI and a HUD.
+(**PlayerESP**, **MobESP**, **ItemESP**, **ChestESP**), **XRay** (ores
+through walls, optionally worked out from the world seed),
+**EnchantCracker** (shows every enchantment each table button gives),
+**Nametags**
+(hides name tags: only yours, or everyone's), plus a click GUI and a HUD.
+
+All random timing (TBot's click intervals, jitter after a full charge and
+reaction delay; AttributeSwap's swap-back and shield retry delays) is drawn
+from a bell curve cut to its range, not a flat spread: most values sit near
+a typical delay and the edges are rare, the way human timing looks.
 
 WebAura never rotates you. It only clicks the exact block and face under your
 crosshair, from the hotbar (no inventory clicks), never in a tick with an
@@ -45,6 +53,48 @@ ESP draws on the HUD: each target's world box is projected to a 2D frame
 matrices the world was drawn with. Entity ESPs can also use the game's own
 glow outline, visible through walls. ChestESP rescans loaded chunks twice a
 second instead of every frame.
+
+XRay outlines ores through walls. Normally it shows the ore blocks the
+server sent, which on Paper with anti-xray are mostly hidden or fake. With
+**World seed** on it ignores them and re-runs vanilla's ore generation for
+each chunk from the seed (typed in, or your own singleplayer world's):
+- Ore features use vanilla's own worldgen data and placement code, in
+  vanilla's order with the same random seeds; the vein shapes are re-done
+  without touching the world. Blocks are read from your copy of the
+  terrain, with every ore (real or fake) read as the stone it replaced.
+- The big copper and iron veins come from vanilla's terrain pass itself,
+  run on a scratch chunk on a background thread.
+- Ores that have been dug out (air or liquid now) are left out.
+- Measured against a generated world: diamonds, gold, redstone, lapis, iron
+  and copper 99-100% exact, coal about 97% found; almost nothing is ever
+  shown where there is no ore (coal <1%, diamonds 0). Misses come from
+  neighbouring chunks whose decoration order the seed doesn't decide.
+  Against Paper with anti-xray in fake-ore mode: the server sent ~57,000
+  "diamond ore" blocks (none of 40 sampled real); every one of 60 sampled
+  seed-mode diamonds and 60 iron were real.
+- Overworld and Nether, vanilla generation only (no custom datapacks).
+- Cost: about 1 ms per chunk, once per chunk, at most ~2 ms per tick
+  (nearest chunks first), veins off the main thread; only the nearest
+  "Max shown" ores are drawn.
+
+EnchantCracker shows, next to the enchanting table, everything each button
+will put on the item (the table itself only hints one enchantment). The
+offers come from the player's 32-bit enchantment seed; the server already
+sends the client its low 16 bits (a menu data slot, sent as a short), the
+three costs and the three hints. The other 16 bits are found by replaying
+all 65,536 options through vanilla's own cost and enchantment selection
+code, with the bookshelves counted around the table. If several seeds still
+fit, putting another item in narrows them down (the seed only changes when
+you enchant). Nothing is sent; the table is used normally.
+
+Paper shares one random generator between all entities, so the seed after
+an enchant can't be predicted (no "drop items until the roll is good"). The
+current seed isn't protected by that, so this works on Paper too: tested on
+Paper 26.3, 8 of 8 rounds (sword, pickaxe, book, bow, chestplate, axe,
+fishing rod, helmet; 4-15 bookshelves) gave exactly the predicted
+enchantments, and every cracked seed equalled the player's real `XpSeed`
+read over RCON. Only a server plugin that rerolls the seed on every offer
+(Paper's `PrepareItemEnchantEvent` API) would stop it.
 
 Nametags hides name tags on your screen only (nothing is sent; others still
 see your name). "Everyone" hides every player's, plus named mobs' with
@@ -134,6 +184,18 @@ the modules end to end:
 - Nametags: with the camera on another entity, off shows your tag and a
   named mob's, "Only you" hides just yours, "Everyone" hides players' and,
   with "Named mobs", the mob's too.
+- XRay (own world, fixed seed): normal mode finds exactly the chunk's ore
+  blocks; seed mode's ores are compared block by block with the server's
+  real world over ~45 chunks, per ore, and a mined ore disappears. With
+  `BASELINE_ONLY=xray` against a Paper server (anti-xray on), seed-mode
+  diamonds and iron are checked on the server over RCON.
+- EnchantCracker: 8 rounds on a real table (right click, shift-click the
+  item and lapis in, press a button): the cracked seed must equal the
+  player's real seed on the server and the item must end up with exactly
+  the predicted enchantments. Also runs against a Paper server
+  (`BASELINE_ONLY=enchant` with `BASELINE_SERVER`), seed checked over RCON.
+- Gauss: TBot and AttributeSwap timings are bell curves (centred, inside
+  their bounds), not flat.
 - ClickGui: spamming the scroll wheel either way stops at the ends and
   scrolling back returns the panels to where they started.
 - Screenshots of the GUI, HUD (each corner) and ESP.

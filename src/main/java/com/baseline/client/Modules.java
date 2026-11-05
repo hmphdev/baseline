@@ -4,6 +4,8 @@ import com.baseline.client.module.ModuleManager;
 import com.baseline.client.modules.AttributeSwap;
 import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.Nametags;
+import com.baseline.client.modules.XRay;
+import com.baseline.client.modules.EnchantCracker;
 import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
@@ -37,6 +39,10 @@ final class Modules
 		m.register(new ItemESP());
 		m.register(new ChestESP());
 		m.register(new Nametags());
+		m.register(new XRay());
+		
+		// World
+		m.register(new EnchantCracker());
 		
 		// Client
 		m.register(new HudModule());

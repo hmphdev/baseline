@@ -11,6 +11,11 @@ final class Hud
 	private Hud()
 	{}
 	
+	static Canvas canvas(net.minecraft.client.gui.GuiGraphicsExtractor g)
+	{
+		return new ExtractorCanvas(g, Minecraft.getInstance().font);
+	}
+	
 	static void register(String id, Consumer<Canvas> painter)
 	{
 		HudElementRegistry.addLast(
