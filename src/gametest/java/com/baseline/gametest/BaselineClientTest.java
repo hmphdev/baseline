@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import com.baseline.client.compat.Compat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
@@ -610,6 +611,98 @@ public final class BaselineClientTest implements FabricClientGameTest
 			movingUnsafe.placed() && !movingUnsafe.serverRecheck()
 				&& !movingSafe.placed(),
 			"unsafe " + movingUnsafe + " safe " + movingSafe);
+
+		HeadWeb idle = headWeb(false);
+		HeadWeb pinned = headWeb(true);
+		System.out.println("[Baseline] head web idle " + idle + " hit " + pinned);
+		pass("WebAura: head web after a hit into a wall (aim beside them)",
+			!idle.webbed() && pinned.webbed() && pinned.inHeadCell()
+				&& pinned.recheck() && pinned.webs() == 1,
+			"idle " + idle + " hit " + pinned);
+	}
+
+	/** Outcome of one head-web scenario. */
+	private record HeadWeb(boolean webbed, boolean inHeadCell,
+		boolean beforeLanding, boolean recheck, int webs)
+	{}
+
+	/**
+	 * Head webbing: a husk stands in front of a wall, the player hits it into
+	 * the wall, then (like a player) looks at the strip of wall beside its
+	 * head. The web must land in the cell the husk gets pinned in.
+	 *
+	 * @param hit whether the player hits the husk first (without a hit the
+	 *            husk stands two blocks off the wall: nothing to web)
+	 */
+	private HeadWeb headWeb(boolean hit)
+	{
+		arena("diamond_sword", "cobweb");
+		cmd("fill -3 -60 -3 3 -57 8 air");
+		cmd("fill -3 -60 6 3 -57 6 stone");
+		// AI on (NoAI mobs ignore knockback) but it cannot walk
+		cmd("summon husk 0.2 -60 3.8 {Rotation:[180f,0f],"
+			+ "PersistenceRequired:1b,attributes:[{id:\"minecraft:movement_speed\","
+			+ "base:0},{id:\"minecraft:follow_range\",base:0}]}");
+		cmd("tp @a 0.5 -60 2.0 0 0");
+		ctx.waitTicks(10);
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(TBot.class).setEnabled(false);
+			Baseline.modules().get(AttributeSwap.class).setEnabled(false);
+			WebAura w = Baseline.modules().get(WebAura.class);
+			set(w, "Movement-safe", true);
+			set(w, "Head web after hit", true);
+			w.setEnabled(true);
+		});
+		if(hit)
+			ctx.runOnClient(mc -> {
+				Husk h = husk(mc.level);
+				lookAt(mc.player, h.getBoundingBox().getCenter());
+				mc.gameMode.attack(mc.player, h);
+				Compat.swing(true, true);
+			});
+		// the wall face right of the husk's head: beside it, not through it
+		Vec3 strip = new Vec3(0.78, -58.5, 6.0);
+		BlockPos headCell = new BlockPos(0, -59, 5);
+		boolean webbed = false, airborne = false, before = false;
+		for(int i = 0; i < 25 && !webbed; i++)
+		{
+			ctx.runOnClient(mc -> lookAt(mc.player, strip));
+			ctx.waitTick();
+			airborne = server.computeOnServer(s -> {
+				Husk h = husk(s.getPlayerList().getPlayers().get(0).level());
+				return h != null && !h.onGround();
+			});
+			webbed = countWebs() > 0;
+			before = webbed && airborne;
+		}
+		boolean recheck = false;
+		if(webbed)
+		{
+			ctx.runOnClient(mc -> lookAt(mc.player, strip));
+			ctx.waitTick();
+			recheck = server.computeOnServer(s ->
+				postMoveRecheck(s.getPlayerList().getPlayers().get(0)));
+		}
+		ctx.waitTicks(10);
+		boolean inHead = server.computeOnServer(s -> {
+			var level = s.getPlayerList().getPlayers().get(0).level();
+			Husk h = husk(level);
+			return level.getBlockState(headCell).is(Blocks.COBWEB) && h != null
+				&& h.getBoundingBox().intersects(new AABB(headCell));
+		});
+		int webs = countWebs();
+		ctx.runOnClient(mc -> Baseline.modules().get(WebAura.class)
+			.setEnabled(false));
+		return new HeadWeb(webbed, inHead, before, recheck, webs);
+	}
+
+	private static void lookAt(net.minecraft.client.player.LocalPlayer p,
+		Vec3 point)
+	{
+		Vec3 d = point.subtract(p.getEyePosition());
+		p.setYRot((float)Math.toDegrees(Math.atan2(-d.x, d.z)));
+		p.setXRot((float)-Math.toDegrees(
+			Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z))));
 	}
 
 	/**

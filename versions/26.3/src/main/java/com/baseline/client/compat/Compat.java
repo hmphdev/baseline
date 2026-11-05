@@ -48,6 +48,18 @@ public final class Compat
 			p.getMainHandItem().getAttackAnimation(), false);
 	}
 	
+	/**
+	 * Swing after a successful block click, like vanilla: the item's
+	 * interact animation, local only (the server swings for everyone else).
+	 */
+	public static void swingUse()
+	{
+		LocalPlayer p = Minecraft.getInstance().player;
+		if(p != null)
+			p.swing(InteractionHand.MAIN_HAND,
+				p.getMainHandItem().getInteractAnimation(), false);
+	}
+
 	/** True while the player has hidden the HUD (F1). */
 	public static boolean hudHidden()
 	{

@@ -55,6 +55,12 @@ public final class Compat
 			p.connection.send(new ServerboundSwingPacket(InteractionHand.MAIN_HAND));
 	}
 	
+	/** Swing after a successful block click (animation + swing packet). */
+	public static void swingUse()
+	{
+		swing(true, true);
+	}
+
 	/** True while the player has hidden the HUD (F1). */
 	public static boolean hudHidden()
 	{

@@ -1,7 +1,5 @@
 package com.baseline.client.modules;
 
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.baseline.client.Baseline;
@@ -40,8 +38,9 @@ import net.minecraft.world.phys.Vec3;
  * <ul>
  * <li>Hotbar only, no inventory clicks (servers flag inventory clicks while
  * moving).</li>
- * <li>Slot change, then the click, in the normal input step. Never in a tick
- * with an attack, never a slot change after the click in the same tick.</li>
+ * <li>Slot change, then the click, in the normal input step. Never a click
+ * in a tick with an attack, and never a slot change after an attack or a
+ * click in the same tick.</li>
  * <li>Servers re-check a placement after your next movement, with your new
  * position and the rotation you send. "Movement-safe" only clicks when the
  * same ray, cast from where you will be, still hits the block within reach
@@ -61,6 +60,11 @@ public final class WebAura extends Module
 		.visibleWhen(predict::on);
 	private final Toggle groundOnly = add(new Toggle("Ground only",
 		"Skip targets in the air (they fly through the web).", true));
+	private final Toggle pinned = add(new Toggle("Head web after hit",
+		"A target you just hit counts even in the air: its knockback is"
+			+ " followed into walls, so aiming at the wall beside them webs the"
+			+ " spot they get pinned in.",
+		true));
 	private final Toggle avoidSelf = add(new Toggle("Avoid self",
 		"Never web a cell you are in or about to move into.", true));
 	private final Slider range = add(new Slider("Place range",
@@ -91,6 +95,11 @@ public final class WebAura extends Module
 	private long swapBackAt = -1;
 	private int originSlot = -1;
 	private int webSlot = -1;
+	private int hitId = -1;
+	private long hitTick = -100;
+
+	/** How long a hit target's knockback is followed. */
+	private static final int HIT_WINDOW = 12;
 
 	public WebAura()
 	{
@@ -104,6 +113,10 @@ public final class WebAura extends Module
 	{
 		listen(Events.InputPhase.class, e -> onInput());
 		listen(Events.TickEnd.class, e -> tick++);
+		listen(Events.BeforeAttack.class, e -> {
+			hitId = e.target().getId();
+			hitTick = tick;
+		});
 	}
 
 	@Override
@@ -182,7 +195,7 @@ public final class WebAura extends Module
 			// CLIENT up to 26.2, PREDICTED from 26.3: the client shows the swing
 			&& !s.swingSource().name().equals("NONE")
 			&& !s.swingSource().name().equals("SERVER_ONLY"))
-			Compat.swing(true, true);
+			Compat.swingUse();
 
 		ThreadLocalRandom r = ThreadLocalRandom.current();
 		nextPlace = tick + placeDelay.intValue() + r.nextInt(3);
@@ -200,7 +213,9 @@ public final class WebAura extends Module
 			originSlot = webSlot = -1;
 			return;
 		}
-		if(tick < swapBackAt || TickActions.placed())
+		// a slot change may come before an attack in a tick (vanilla reads
+		// hotbar keys first), never after one or after the click
+		if(tick < swapBackAt || TickActions.placed() || TickActions.attacked())
 			return;
 		p.getInventory().setSelectedSlot(originSlot);
 		originSlot = webSlot = -1;
@@ -208,17 +223,22 @@ public final class WebAura extends Module
 
 	// ------------------------------------------------------------ targets
 
+	/**
+	 * Runs only once the crosshair is on a placeable block with a web in
+	 * the hotbar, and allocates nothing per entity except the short knockback
+	 * walk for the one target you just hit.
+	 */
 	private boolean trapsTarget(LocalPlayer p, BlockPos cell)
 	{
-		double max = 12;
-		for(Entity e : mc.level.getEntities(p,
-			p.getBoundingBox().inflate(max)))
+		AABB area = p.getBoundingBox().inflate(12);
+		for(Entity e : mc.level.getEntities(p, area))
 		{
 			if(!(e instanceof LivingEntity) || !filter.allows(e))
 				continue;
-			if(groundOnly.on() && !standing(e))
+			boolean knocked = knocked(e);
+			if(groundOnly.on() && !knocked && !standing(e))
 				continue;
-			if(cellsOf(e).contains(cell))
+			if(inTargetCells(e, cell) || knocked && pinnedIn(e, cell))
 				return true;
 		}
 		return false;
@@ -234,33 +254,71 @@ public final class WebAura extends Module
 			|| !mc.level.noCollision(e.getBoundingBox().move(0, -0.05, 0));
 	}
 
-	private Set<BlockPos> cellsOf(Entity e)
+	/** The cells the target stands in, and walks into over the next ticks. */
+	private boolean inTargetCells(Entity e, BlockPos cell)
 	{
-		Set<BlockPos> cells = new HashSet<>();
 		AABB box = e.getBoundingBox();
-		addCells(cells, box);
-		if(predict.on())
-		{
-			double vx = e.getX() - e.xo;
-			double vz = e.getZ() - e.zo;
-			for(int t = 1; t <= predictTicks.intValue(); t++)
-				addCells(cells, box.move(vx * t, 0, vz * t));
-		}
-		return cells;
+		if(covers(box, 0, 0, cell))
+			return true;
+		if(!predict.on())
+			return false;
+		double vx = e.getX() - e.xo;
+		double vz = e.getZ() - e.zo;
+		for(int t = 1; t <= predictTicks.intValue(); t++)
+			if(covers(box, vx * t, vz * t, cell))
+				return true;
+		return false;
 	}
 
-	private void addCells(Set<BlockPos> cells, AABB box)
+	/** Feet layer (and the layer above) of {@code box} moved by dx/dz. */
+	private boolean covers(AABB box, double dx, double dz, BlockPos cell)
 	{
-		int y = Mth.floor(box.minY + 0.01);
-		for(int x = Mth.floor(box.minX); x <= Mth.floor(box.maxX - 1e-4); x++)
-			for(int z = Mth.floor(box.minZ); z <= Mth.floor(box.maxZ - 1e-4);
-				z++)
-			{
-				if(feet.on())
-					cells.add(new BlockPos(x, y, z));
-				if(head.on())
-					cells.add(new BlockPos(x, y + 1, z));
-			}
+		int feetY = Mth.floor(box.minY + 0.01);
+		int y = cell.getY();
+		if(!(feet.on() && y == feetY || head.on() && y == feetY + 1))
+			return false;
+		int x = cell.getX(), z = cell.getZ();
+		return x >= Mth.floor(box.minX + dx)
+			&& x <= Mth.floor(box.maxX + dx - 1e-4)
+			&& z >= Mth.floor(box.minZ + dz)
+			&& z <= Mth.floor(box.maxZ + dz - 1e-4);
+	}
+
+	private boolean knocked(Entity e)
+	{
+		return pinned.on() && e.getId() == hitId
+			&& tick - hitTick <= HIT_WINDOW;
+	}
+
+	/**
+	 * Follows a knocked-back target with vanilla block collision and air
+	 * drag until it stops: is {@code cell} where it runs into a wall, or
+	 * where it comes to rest?
+	 */
+	private boolean pinnedIn(Entity e, BlockPos cell)
+	{
+		Vec3 v = e.getDeltaMovement();
+		double sx = e.getX() - e.xo, sz = e.getZ() - e.zo;
+		if(v.horizontalDistanceSqr() < sx * sx + sz * sz)
+			v = new Vec3(sx, v.y, sz);
+		AABB box = e.getBoundingBox();
+		for(int t = 0; t < 20; t++)
+		{
+			Vec3 moved = Entity.collideBoundingBox(e, v, box, mc.level,
+				java.util.List.of());
+			box = box.move(moved);
+			boolean wallX = Math.abs(moved.x - v.x) > 1e-5;
+			boolean wallZ = Math.abs(moved.z - v.z) > 1e-5;
+			boolean ground = v.y < 0 && Math.abs(moved.y - v.y) > 1e-5;
+			if((wallX || wallZ) && covers(box, 0, 0, cell))
+				return true;
+			double drag = ground ? 0.546 : 0.91;
+			v = new Vec3(wallX ? 0 : v.x * drag,
+				ground ? 0 : (v.y - 0.08) * 0.98, wallZ ? 0 : v.z * drag);
+			if(ground && v.horizontalDistanceSqr() < 1e-5)
+				break;
+		}
+		return covers(box, 0, 0, cell);
 	}
 
 	private static AABB selfArea(LocalPlayer p)

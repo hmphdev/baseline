@@ -14,6 +14,12 @@ re-cast every placement after your next movement packet; "Movement-safe" does
 the same cast first, from where you will be, and skips clicks that would miss
 or be out of reach.
 
+Head webbing works the same way: hit someone towards a wall, then look at
+the wall beside their head (never through them, the click is still your
+real crosshair). For a target you just hit, WebAura follows the knockback
+with block collision to where they get pinned, so the web goes into that
+cell while they are still flying into it.
+
 JumpReset never moves the player itself. It taps the real jump key in the
 normal input step on the tick the knockback arrives, so vanilla does the jump
 (ground check, jump delay, sprint push) exactly like a player pressing space
@@ -60,7 +66,9 @@ the modules end to end:
 - WebAura: webs a target's cell under the crosshair and the server-side
   post-move re-cast agrees; skips a max-reach click; skips a click that a
   sideways push would break (and shows that same click failing the re-cast
-  when Movement-safe is off).
+  when Movement-safe is off); head web: a husk hit into a wall, the player
+  aims at the wall beside its head, and the web lands in the cell it gets
+  pinned in before it lands (nothing is placed without the hit).
 - Screenshots of the GUI and HUD.
 
 Vanilla only lets axes disable *player* shields, so the shield tests
