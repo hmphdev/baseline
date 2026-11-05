@@ -6,8 +6,8 @@ version is built from one codebase, and each version gets its own jar.
 Modules: **TBot** (trigger bot), **AttributeSwap** (same-tick item swap),
 **JumpReset** (jump on the knockback tick), **WebAura** (cobweb where your
 crosshair already points), **AntiWeb** (breaks webs put on you) and ESP
-(**PlayerESP**, **MobESP**, **ItemESP**, **ChestESP**), plus a click GUI and
-a HUD.
+(**PlayerESP**, **MobESP**, **ItemESP**, **ChestESP**), **Nametags** (hides
+name tags: only yours, or everyone's), plus a click GUI and a HUD.
 
 WebAura never rotates you. It only clicks the exact block and face under your
 crosshair, from the hotbar (no inventory clicks), never in a tick with an
@@ -45,6 +45,19 @@ ESP draws on the HUD: each target's world box is projected to a 2D frame
 matrices the world was drawn with. Entity ESPs can also use the game's own
 glow outline, visible through walls. ChestESP rescans loaded chunks twice a
 second instead of every frame.
+
+Nametags hides name tags on your screen only (nothing is sent; others still
+see your name). "Everyone" hides every player's, plus named mobs' with
+"Named mobs" on. "Only you" hides your own, which vanilla already never draws
+in first or third person; it only shows up when the camera is on another
+entity (spectating) or a mod draws it.
+
+The HUD (module list and watermark) has a **Scale** (50-200% of the game's
+GUI scale) and a **Position** (any screen corner). **Auto fit** shrinks the
+list when it would run off the screen, so it fits even at a big GUI scale
+on a small display, and **Crisp text** rounds the size to whole screen
+pixels so the font stays sharp. In the top-right corner the list starts
+below vanilla's effect icons. The watermark can show FPS and ping.
 
 ### Paper servers
 
@@ -116,7 +129,14 @@ the modules end to end:
   clipped, not dropped; ChestESP finds a chest, a double chest (one
   box) and an ender chest; MobESP's glow outlines a hostile in red and
   stops when disabled.
-- Screenshots of the GUI, HUD and ESP.
+- HUD: in every corner, at 100% and 200%, the list stays on screen (Auto
+  fit shrinks 200% to fit) and starts below vanilla's effect icons.
+- Nametags: with the camera on another entity, off shows your tag and a
+  named mob's, "Only you" hides just yours, "Everyone" hides players' and,
+  with "Named mobs", the mob's too.
+- ClickGui: spamming the scroll wheel either way stops at the ends and
+  scrolling back returns the panels to where they started.
+- Screenshots of the GUI, HUD (each corner) and ESP.
 
 Vanilla only lets axes disable *player* shields, so the shield tests
 emulate the knock-out on the shield-holding husk (server stops its block

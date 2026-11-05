@@ -91,4 +91,10 @@ public final class Compat
 	 */
 	public static void updateView()
 	{}
+
+	/** Re-lays out the GUI after a GUI scale change. */
+	public static void resizeGui()
+	{
+		Minecraft.getInstance().resizeDisplay();
+	}
 }

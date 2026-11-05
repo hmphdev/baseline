@@ -6,6 +6,7 @@
 	"client": [
 		"ClientPacketListenerMixin",
 		"EntityMixin",
+		"EntityRendererMixin",
 		"MinecraftInvoker",
 		"MinecraftMixin",
 		"MultiPlayerGameModeMixin"

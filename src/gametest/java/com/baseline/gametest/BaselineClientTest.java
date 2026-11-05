@@ -15,6 +15,9 @@ import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.AntiWeb;
 import com.baseline.client.modules.ChestESP;
 import com.baseline.client.modules.MobESP;
+import com.baseline.client.modules.Nametags;
+import com.baseline.client.modules.ItemESP;
+import com.baseline.client.modules.PlayerESP;
 import com.baseline.client.compat.View;
 import com.baseline.client.render.EspTarget;
 import com.baseline.client.setting.Choice;
@@ -1326,6 +1329,215 @@ public final class BaselineClientTest implements FabricClientGameTest
 		cmd("fill -4 -60 2 4 -57 8 air");
 	}
 
+	/**
+	 * The module list stays on screen at every size and corner: with all
+	 * modules on, a large GUI scale and the HUD at 200%, Auto fit shrinks
+	 * it to fit.
+	 */
+	/**
+	 * Nametags: with the camera on another entity (so vanilla would draw
+	 * your own name), "Only you" hides just yours, "Everyone" hides every
+	 * player's, and named mobs only with that toggle on.
+	 */
+	private void testNametags()
+	{
+		cmd("kill @e[tag=nt]");
+		cmd("summon zombie 3 -60 3 {NoAI:1b,Silent:1b,CustomName:\"Bob\","
+			+ "CustomNameVisible:1b,Tags:[\"nt\"]}");
+		// the camera rides an unnamed zombie (vanilla never tags the camera)
+		cmd("summon zombie -3 -60 3 {NoAI:1b,Silent:1b,Tags:[\"nt\"]}");
+		ctx.waitTicks(10);
+		ctx.runOnClient(mc -> {
+			for(net.minecraft.world.entity.Entity e : mc.level
+				.entitiesForRendering())
+				if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie
+					&& e.isAlive() && !e.hasCustomName())
+					mc.setCameraEntity(e);
+		});
+		try
+		{
+			nametags("off", false, false, null);
+			nametags("Only you", true, false, Nametags.Who.SELF);
+			nametags("Everyone", true, false, Nametags.Who.EVERYONE);
+			module(Nametags.class, n -> n.mobs.set(true));
+			nametags("Everyone + named mobs", true, true,
+				Nametags.Who.EVERYONE);
+		}finally
+		{
+			ctx.runOnClient(mc -> mc.setCameraEntity(mc.player));
+			module(Nametags.class, n -> {
+				n.setEnabled(false);
+				n.mobs.set(false);
+				n.hide.set(Nametags.Who.EVERYONE);
+			});
+			cmd("kill @e[tag=nt]");
+		}
+	}
+	
+	private void nametags(String label, boolean selfHidden, boolean mobHidden,
+		Nametags.Who who)
+	{
+		module(Nametags.class, n -> {
+			n.setEnabled(who != null);
+			if(who != null)
+				n.hide.set(who);
+		});
+		String r = ctx.computeOnClient(mc -> {
+			net.minecraft.world.entity.Entity z = nametagZombie(mc);
+			if(z == null)
+				return "no zombie";
+			boolean self = hasNametag(mc.player);
+			boolean mob = hasNametag(z);
+			return "self " + self + ", mob " + mob;
+		});
+		String want = "self " + !selfHidden + ", mob " + !mobHidden;
+		pass("Nametags " + label, r.equals(want), r + " (want " + want + ")");
+	}
+	
+	private static net.minecraft.world.entity.Entity nametagZombie(
+		net.minecraft.client.Minecraft mc)
+	{
+		for(net.minecraft.world.entity.Entity e : mc.level.entitiesForRendering())
+			if(e instanceof net.minecraft.world.entity.monster.zombie.Zombie && e.isAlive() && e.hasCustomName())
+				return e;
+		return null;
+	}
+	
+	private static <E extends net.minecraft.world.entity.Entity> boolean
+		hasNametag(E e)
+	{
+		var r = net.minecraft.client.Minecraft.getInstance()
+			.getEntityRenderDispatcher().getRenderer(e);
+		return r.createRenderState(e, 1F).nameTag != null;
+	}
+	
+	/**
+	 * ClickGui scrolling is clamped: spamming the wheel either way never
+	 * loses the panels, and scrolling back returns them to the start.
+	 */
+	private void testGuiScroll()
+	{
+		String r = ctx.computeOnClient(mc -> {
+			if(!(Compat.screen() instanceof ClickGui gui))
+				return "no gui";
+			com.baseline.client.module.Category cat =
+				com.baseline.client.module.Category.values()[0];
+			int start = ClickGui.position(cat)[1];
+			for(int i = 0; i < 200; i++)
+				gui.mouseScrolled(100, 100, 0, 1);
+			int afterUp = ClickGui.position(cat)[1];
+			for(int i = 0; i < 200; i++)
+				gui.mouseScrolled(100, 100, 0, -1);
+			int afterDown = ClickGui.position(cat)[1];
+			// already at the end: more wheel does nothing
+			for(int i = 0; i < 50; i++)
+				gui.mouseScrolled(100, 100, 0, -1);
+			boolean stuck = ClickGui.position(cat)[1] == afterDown;
+			for(int i = 0; i < 200; i++)
+				gui.mouseScrolled(100, 100, 0, 1);
+			int back = ClickGui.position(cat)[1];
+			int h = mc.getWindow().getGuiScaledHeight();
+			// the tallest panel (settings open) only scrolls until its bottom
+			// is in view, never further
+			boolean ok = afterUp == Math.max(start, 20) && afterDown <= afterUp
+				&& stuck && afterDown > -2000 && back == afterUp;
+			return (ok ? "ok" : "BAD") + " start " + start + ", up " + afterUp
+				+ ", down " + afterDown + ", back " + back + " (screen " + h
+				+ ")";
+		});
+		pass("ClickGui: scrolling is clamped both ways", r.startsWith("ok"),
+			r);
+	}
+	
+	private void testHudLayout()
+	{
+		java.util.List<Class<? extends Module>> extra = java.util.List.of(
+			AntiWeb.class, PlayerESP.class, MobESP.class, ItemESP.class,
+			ChestESP.class);
+		for(Class<? extends Module> type : extra)
+			module(type, m -> m.setEnabled(true));
+		int oldGui = ctx.computeOnClient(mc -> mc.options.guiScale().get());
+		try
+		{
+			for(HudModule.Corner corner : HudModule.Corner.values())
+			{
+				hudLayout(corner, 1.0);
+				hudLayout(corner, 2.0);
+			}
+			ctx.runOnClient(mc -> {
+				HudModule h = Baseline.modules().get(HudModule.class);
+				h.corner.set(HudModule.Corner.TOP_RIGHT);
+				h.scale.set(2.0);
+			});
+			guiScale(2);
+			double fitted = ctx.computeOnClient(mc ->
+				com.baseline.client.gui.ModuleListHud.lastLayout().scale());
+			pass("HUD Auto fit: 200% shrinks to fit the screen",
+				fitted < 2.0 && fitted >= 1.0, "drawn at " + fitted + "x");
+			ctx.takeScreenshot("baseline-hud-fit");
+			
+			// vanilla's effect icons sit in the top-right corner
+			ctx.runOnClient(mc -> Baseline.modules().get(HudModule.class)
+				.scale.set(1.0));
+			cmd("effect give @a speed 30 0");
+			cmd("effect give @a slowness 30 0");
+			ctx.waitTicks(30);
+			float top = ctx.computeOnClient(mc ->
+				com.baseline.client.gui.ModuleListHud.lastLayout().y1());
+			pass("HUD: list starts below vanilla's effect icons", top >= 50,
+				"top " + top);
+			ctx.takeScreenshot("baseline-hud-effects");
+			cmd("effect clear @a speed");
+			cmd("effect clear @a slowness");
+		}finally
+		{
+			ctx.runOnClient(mc -> {
+				HudModule h = Baseline.modules().get(HudModule.class);
+				h.corner.set(HudModule.Corner.TOP_RIGHT);
+				h.scale.set(1.0);
+			});
+			guiScale(oldGui);
+			for(Class<? extends Module> type : extra)
+				module(type, m -> m.setEnabled(false));
+		}
+	}
+	
+	private void hudLayout(HudModule.Corner corner, double scale)
+	{
+		ctx.runOnClient(mc -> {
+			HudModule h = Baseline.modules().get(HudModule.class);
+			h.corner.set(corner);
+			h.scale.set(scale);
+		});
+		guiScale(2);
+		String r = ctx.computeOnClient(mc -> {
+			var l = com.baseline.client.gui.ModuleListHud.lastLayout();
+			if(l == null)
+				return "none";
+			int w = mc.getWindow().getGuiScaledWidth();
+			int h = mc.getWindow().getGuiScaledHeight();
+			boolean in = l.x1() >= 0 && l.y1() >= 0 && l.x2() <= w
+				&& l.y2() <= h;
+			return (in ? "in" : "OUT") + String.format(java.util.Locale.ROOT,
+				" [%.0f,%.0f..%.0f,%.0f] in %dx%d at %.2fx", l.x1(), l.y1(),
+				l.x2(), l.y2(), w, h, l.scale());
+		});
+		pass("HUD fits: " + corner + " at " + Math.round(scale * 100) + "%",
+			r.startsWith("in "), r);
+		if(scale == 1.0)
+			ctx.takeScreenshot("baseline-hud-" + corner.name().toLowerCase());
+	}
+	
+	private void guiScale(int gui)
+	{
+		ctx.runOnClient(mc -> {
+			mc.options.guiScale().set(gui);
+			com.baseline.client.compat.Compat.resizeGui();
+		});
+		// let the scale animation settle
+		ctx.waitTicks(30);
+	}
+	
 	private void screenshots()
 	{
 		arena("diamond_sword", "stick");
@@ -1335,6 +1547,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 		module(WebAura.class, a -> a.setEnabled(true));
 		ctx.waitTicks(20);
 		ctx.takeScreenshot("baseline-hud");
+		testHudLayout();
+		testNametags();
 		ctx.runOnClient(mc -> {
 			ClickGui.expand(Baseline.modules().get(AttributeSwap.class));
 			ClickGui.expand(Baseline.modules().get(HudModule.class));
@@ -1342,6 +1556,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.setScreen(() -> new ClickGui(Baseline.modules()));
 		ctx.waitTicks(10);
 		ctx.takeScreenshot("baseline-clickgui");
+		testGuiScroll();
 		ctx.setScreen(() -> null);
 		module(TBot.class, t -> t.setEnabled(false));
 		module(AttributeSwap.class, a -> a.setEnabled(false));

@@ -508,13 +508,57 @@ public final class ClickGui extends UiScreen
 		return super.mouseReleased(e);
 	}
 	
+	/** Highest the topmost panel scrolls down to, and the gap kept below. */
+	private static final int SCROLL_TOP = 20, SCROLL_BOTTOM = 24;
+	
+	/**
+	 * Scrolls all panels together, clamped: wheel up stops once the topmost
+	 * header is back at the default height, wheel down once the bottom of
+	 * the tallest panel (with its settings open) is in view. Panels that
+	 * already fit don't move.
+	 */
 	@Override
 	public boolean mouseScrolled(double mx, double my, double sx, double sy)
 	{
+		int top = Integer.MAX_VALUE, bottom = Integer.MIN_VALUE;
+		for(Category cat : Category.values())
+		{
+			List<Module> list = modules.in(cat);
+			int[] pos = POSITIONS.get(cat);
+			if(list.isEmpty() || pos == null)
+				continue;
+			top = Math.min(top, pos[1]);
+			bottom = Math.max(bottom, pos[1] + panelHeight(list));
+		}
+		if(top == Integer.MAX_VALUE)
+			return true;
+		
 		int shift = (int)Math.round(sy * 12);
+		if(shift > 0)
+			shift = Math.min(shift, Math.max(0, SCROLL_TOP - top));
+		else
+			shift = Math.max(shift,
+				Math.min(0, height - SCROLL_BOTTOM - bottom));
 		for(int[] pos : POSITIONS.values())
 			pos[1] += shift;
 		return true;
+	}
+	
+	/** Full height of a panel, settings counted when fully open. */
+	private int panelHeight(List<Module> list)
+	{
+		int h = Theme.HEADER_HEIGHT + 3;
+		for(Module m : list)
+			h += Theme.ROW_HEIGHT
+				+ (EXPANDED.contains(m) ? settingsHeight(m) : 0);
+		return h;
+	}
+	
+	/** A category panel's top-left corner (for tests), null if unseen. */
+	public static int[] position(Category cat)
+	{
+		int[] pos = POSITIONS.get(cat);
+		return pos == null ? null : pos.clone();
 	}
 	
 	@Override

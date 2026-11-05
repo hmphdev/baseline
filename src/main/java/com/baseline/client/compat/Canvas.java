@@ -57,4 +57,12 @@ public interface Canvas
 	 * pixel). Drawn as one rotated quad, so it has no stair steps.
 	 */
 	void line(float x1, float y1, float x2, float y2, float width, int argb);
+
+	/**
+	 * Saves the transform, then moves the origin to (x, y) and scales
+	 * everything drawn after it by {@code scale}. Undo with {@link #pop()}.
+	 */
+	void push(float x, float y, float scale);
+	
+	void pop();
 }

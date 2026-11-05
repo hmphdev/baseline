@@ -97,4 +97,10 @@ public final class Compat
 		View.setCombined(camera.getViewRotationProjectionMatrix(VIEW), pos.x,
 			pos.y, pos.z);
 	}
+
+	/** Re-lays out the GUI after a GUI scale change. */
+	public static void resizeGui()
+	{
+		Minecraft.getInstance().resizeGui();
+	}
 }

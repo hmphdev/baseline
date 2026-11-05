@@ -3,6 +3,7 @@ package com.baseline.client;
 import com.baseline.client.module.ModuleManager;
 import com.baseline.client.modules.AttributeSwap;
 import com.baseline.client.modules.HudModule;
+import com.baseline.client.modules.Nametags;
 import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
@@ -35,6 +36,7 @@ final class Modules
 		m.register(new MobESP());
 		m.register(new ItemESP());
 		m.register(new ChestESP());
+		m.register(new Nametags());
 		
 		// Client
 		m.register(new HudModule());

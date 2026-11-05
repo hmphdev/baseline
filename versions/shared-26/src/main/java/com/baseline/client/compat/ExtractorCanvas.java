@@ -73,4 +73,19 @@ final class ExtractorCanvas implements Canvas
 		g.fill(0, 0, 1, 1, argb);
 		pose.popMatrix();
 	}
+
+	@Override
+	public void push(float x, float y, float scale)
+	{
+		var pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(x, y);
+		pose.scale(scale, scale);
+	}
+	
+	@Override
+	public void pop()
+	{
+		g.pose().popMatrix();
+	}
 }
