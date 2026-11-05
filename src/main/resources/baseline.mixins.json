@@ -3,6 +3,13 @@
 	"minVersion": "0.8",
 	"package": "com.baseline.client.mixin",
 	"compatibilityLevel": "JAVA_21",
-	"client": [],
-	"injectors": { "defaultRequire": 1 }
+	"client": [
+		"ClientPacketListenerMixin",
+		"MinecraftInvoker",
+		"MinecraftMixin",
+		"MultiPlayerGameModeMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
 }

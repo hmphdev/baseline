@@ -30,6 +30,9 @@ subprojects {
 	sourceSets {
 		main {
 			java.srcDirs rootProject.file('src/main/java')
+			// Optional code shared by a family of versions (e.g. all 26.x).
+			if(project.hasProperty('shared_src'))
+				java.srcDirs rootProject.file("versions/${project.property('shared_src')}/src/main/java")
 			resources.srcDirs rootProject.file('src/main/resources')
 		}
 	}

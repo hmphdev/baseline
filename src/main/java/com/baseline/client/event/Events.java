@@ -1,0 +1,45 @@
+package com.baseline.client.event;
+
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.HitResult;
+
+/** All events fired by Baseline's hooks. */
+public final class Events
+{
+	private Events()
+	{}
+	
+	/**
+	 * Start of keybind handling in the client tick, i.e. where a real click
+	 * would be processed. Combat automation that "clicks" runs here.
+	 */
+	public static final class InputPhase
+	{
+		public static final InputPhase INSTANCE = new InputPhase();
+		
+		private InputPhase()
+		{}
+	}
+	
+	/** End of the client tick. */
+	public static final class TickEnd
+	{
+		public static final TickEnd INSTANCE = new TickEnd();
+		
+		private TickEnd()
+		{}
+	}
+	
+	/** Fired right before the client sends an attack on {@code target}. */
+	public record BeforeAttack(Entity target)
+	{}
+	
+	/** Fired when the attack key is processed (hit, miss or block). */
+	public record AttackKey(HitResult hit)
+	{}
+	
+	/** Sound packet, delivered on the client thread. */
+	public record SoundHeard(ClientboundSoundPacket packet)
+	{}
+}

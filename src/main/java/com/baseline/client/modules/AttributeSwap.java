@@ -1,0 +1,678 @@
+package com.baseline.client.modules;
+
+import java.util.Random;
+
+import com.baseline.client.Baseline;
+import com.baseline.client.combat.AttackAssist;
+import com.baseline.client.combat.Descent;
+import com.baseline.client.combat.HitValue;
+import com.baseline.client.combat.Reach;
+import com.baseline.client.combat.ShieldWatch;
+import com.baseline.client.combat.Weapons;
+import com.baseline.client.combat.Weapons.Kind;
+import com.baseline.client.compat.Compat;
+import com.baseline.client.event.Events;
+import com.baseline.client.module.Category;
+import com.baseline.client.module.Module;
+import com.baseline.client.setting.Choice;
+import com.baseline.client.setting.Slider;
+import com.baseline.client.setting.Toggle;
+
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.HitResult;
+
+/**
+ * Switches the hotbar slot in the same tick as an attack. The server still
+ * applies the previous item's attributes to that hit, while the new item's
+ * own effects (enchantments, mace smash, shield knock-out, durability) apply.
+ * Smart mode picks the slot that adds the most to the hit.
+ */
+public final class AttributeSwap extends Module implements AttackAssist
+{
+	private enum Mode
+	{
+		SIMPLE("Simple"),
+		SMART("Smart");
+
+		private final String label;
+
+		Mode(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	private enum Trigger
+	{
+		HIT("On hit"),
+		AIM("While aiming"),
+		BOTH("Both");
+
+		private final String label;
+
+		Trigger(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	private enum Prefer
+	{
+		ANY("Any", null),
+		SWORD("Sword", Kind.SWORD),
+		AXE("Axe", Kind.AXE),
+		MACE("Mace", Kind.MACE),
+		SPEAR("Spear", Kind.SPEAR),
+		TRIDENT("Trident", Kind.TRIDENT);
+
+		private final String label;
+		private final Kind kind;
+
+		Prefer(String label, Kind kind)
+		{
+			this.label = label;
+			this.kind = kind;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	/** Whether a decision is made while aiming or on the attack tick. */
+	private enum Phase
+	{
+		AIM,
+		HIT
+	}
+
+	private final Choice<Mode> mode = add(new Choice<>("Mode",
+		"Simple: always swap to one slot. Smart: pick the best slot for the"
+			+ " target and situation.",
+		Mode.SMART));
+	private final Choice<Trigger> trigger = add(new Choice<>("Trigger",
+		"On hit: swap in the attack tick. While aiming: pre-select the item"
+			+ " while a target is in the crosshair (TBot). Both: either.",
+		Trigger.BOTH)).visibleWhen(() -> mode.is(Mode.SMART));
+	private final Slider slot = add(new Slider("Slot",
+		"Hotbar slot to swap to in Simple mode.", 2, 1, 9, 1))
+		.visibleWhen(() -> mode.is(Mode.SIMPLE));
+	private final Toggle swapOnMiss = add(new Toggle("Swap on miss",
+		"Simple mode: also swap when the swing hits nothing.", false))
+		.visibleWhen(() -> mode.is(Mode.SIMPLE));
+
+	private final Toggle swapBack = add(new Toggle("Swap back",
+		"Return to the previous slot after the hit.", true));
+	private final Slider swapBackDelay = add(new Slider("Swap-back delay",
+		"Ticks before returning. A little random spread is added.", 1, 0, 20,
+		1).unit("t")).visibleWhen(swapBack::on);
+
+	private final Toggle shieldBreaker = add(new Toggle("Shield breaker",
+		"Hit raised shields with an axe to knock them out.", true))
+		.visibleWhen(this::smart);
+	private final Slider shieldHold = add(new Slider("Shield hold",
+		"How long a shield must stay up before the axe answers it. Ignores"
+			+ " quick shield taps.",
+		4, 0, 10, 1).unit("t"))
+		.visibleWhen(() -> smart() && shieldBreaker.on());
+	private final Slider retrySpacing = add(new Slider("Retry spacing",
+		"Minimum ticks between knock-out attempts on the same shield. Never"
+			+ " shorter than your round trip.",
+		4, 0, 20, 1).unit("t"))
+		.visibleWhen(() -> smart() && shieldBreaker.on());
+	private final Toggle stunSlam = add(new Toggle("Stun slam",
+		"After knocking out a shield mid-fall, follow up with a mace hit"
+			+ " 1-2 ticks later. Very aggressive.",
+		false)).visibleWhen(() -> smart() && shieldBreaker.on());
+	private final Slider stunWindow = add(new Slider("Stun window",
+		"Ticks after a knock-out during which the next hit is forced to the"
+			+ " mace.",
+		10, 2, 40, 1).unit("t"))
+		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
+
+	private final Toggle maceDive = add(new Toggle("Mace on dive",
+		"While falling far enough to smash, hit with the best mace.", true))
+		.visibleWhen(this::smart);
+	private final Toggle spearReach = add(new Toggle("Spear reach",
+		"Use a spear when the target is beyond normal reach.", true))
+		.visibleWhen(this::smart);
+	private final Toggle spearDive = add(new Toggle("Spear dive",
+		"Falling with a spear at long range: aim with the spear, hit with"
+			+ " the mace.",
+		true)).visibleWhen(this::smart);
+	private final Toggle lungeOnMiss = add(new Toggle("Lunge on miss",
+		"Swap to a Lunge spear when you swing at nothing.", false))
+		.visibleWhen(this::smart);
+
+	private final Toggle damageEnchants = add(new Toggle("Damage enchants",
+		"Value Sharpness, Smite, Bane and Impaling.", true))
+		.visibleWhen(this::smart);
+	private final Toggle fireAspect = add(new Toggle("Fire Aspect",
+		"Value Fire Aspect on targets that aren't burning.", true))
+		.visibleWhen(this::smart);
+	private final Toggle looting = add(new Toggle("Looting",
+		"Slightly prefer Looting against mobs.", true))
+		.visibleWhen(this::smart);
+	private final Toggle breach = add(new Toggle("Breach",
+		"Value Breach against armored targets.", true))
+		.visibleWhen(this::smart);
+	private final Toggle saver = add(new Toggle("Durability saver",
+		"When nothing adds damage, hit with an unbreakable item instead.",
+		true)).visibleWhen(this::smart);
+	private final Choice<Prefer> prefer = add(new Choice<>("Prefer",
+		"Only consider one weapon type when one is in the hotbar.",
+		Prefer.ANY)).visibleWhen(this::smart);
+
+	private final Toggle onlyWithWeapon = add(new Toggle("Only with weapon",
+		"Only swap while holding a sword, axe, mace, spear or trident.",
+		false));
+
+	private static final int AIM_HOLD_TICKS = 4;
+	private static final int AIM_STABLE_TICKS = 2;
+	private static final float AIM_FRESH_CHARGE = 0.2F;
+	private static final int FLICKER_TICKS = 2;
+
+	private final Random random = new Random();
+	private final ShieldWatch shields = Baseline.shields();
+
+	/** Active swap waiting to be undone. */
+	private int originSlot = -1, swappedSlot = -1;
+	private long returnAt, aimHoldUntil;
+
+	private int aimCandidate = -1, aimCandidateTicks;
+
+	private int breakTargetId = -1;
+	private long breakTick = Long.MIN_VALUE, breakRest;
+
+	private Entity stunTarget;
+	private long stunFireAt = -1, stunWindowEnd = -1;
+	private boolean firingFinisher;
+
+	public AttributeSwap()
+	{
+		super("AttributeSwap",
+			"Swaps items in the attack tick to combine one item's attributes"
+				+ " with another's effects.",
+			Category.COMBAT);
+	}
+
+	private boolean smart()
+	{
+		return mode.is(Mode.SMART);
+	}
+
+	@Override
+	public String suffix()
+	{
+		return mode.get().toString();
+	}
+
+	@Override
+	protected void onEnable()
+	{
+		clearSwap();
+		clearStun();
+		aimCandidate = -1;
+		breakTargetId = -1;
+		listen(Events.BeforeAttack.class, e -> onAttack(e.target()));
+		listen(Events.AttackKey.class, e -> onAttackKey(e.hit()));
+		listen(Events.InputPhase.class, e -> fireFinisherIfDue());
+		listen(Events.TickEnd.class, e -> tick());
+	}
+
+	@Override
+	protected void onDisable()
+	{
+		returnNow();
+		clearStun();
+	}
+
+	// ---------------------------------------------------------------- hooks
+
+	private void onAttack(Entity target)
+	{
+		if(firingFinisher || !mayAct())
+			return;
+		if(smart() && trigger.is(Trigger.AIM))
+			return;
+
+		boolean threat = shieldThreat(target, Phase.HIT);
+		int slot = choose(target, Phase.HIT);
+		if(slot >= 0)
+			select(slot);
+		if(threat && Weapons.breaksShields(mc.player.getMainHandItem()))
+		{
+			stampBreakAttempt(target);
+			maybeArmStun(target);
+		}
+	}
+
+	private void onAttackKey(HitResult hit)
+	{
+		if(hit == null || hit.getType() != HitResult.Type.MISS || !mayAct())
+			return;
+		if(mode.is(Mode.SIMPLE) && swapOnMiss.on())
+			select(slot.intValue() - 1);
+		else if(smart() && lungeOnMiss.on() && !trigger.is(Trigger.AIM))
+			select(findSpear(true));
+	}
+
+	@Override
+	public void aiming(Entity target)
+	{
+		if(!isEnabled() || !smart() || trigger.is(Trigger.HIT) || !mayAct())
+			return;
+		if(stunFireAt >= 0)
+			return;
+		aimHoldUntil = shields.now() + AIM_HOLD_TICKS;
+
+		// a shield must be answered right away, nothing else may wait for it
+		if(shieldThreat(target, Phase.AIM))
+		{
+			aimCandidate = -1;
+			int breaker = breakerSlot(target);
+			if(breaker >= 0)
+				select(breaker);
+			return;
+		}
+
+		// swapping resets the attack charge: only do it right after a swing
+		// or with a full charge, never in the middle of charging
+		float charge = mc.player.getAttackStrengthScale(0);
+		if(charge > AIM_FRESH_CHARGE && charge < 1)
+		{
+			aimCandidate = -1;
+			return;
+		}
+
+		int want = choose(target, Phase.AIM);
+		if(want < 0 || want == selected())
+		{
+			aimCandidate = -1;
+			return;
+		}
+		// only act on a decision that holds for consecutive ticks
+		aimCandidateTicks = want == aimCandidate ? aimCandidateTicks + 1 : 1;
+		aimCandidate = want;
+		if(aimCandidateTicks >= AIM_STABLE_TICKS)
+		{
+			aimCandidate = -1;
+			select(want);
+		}
+	}
+
+	private void tick()
+	{
+		if(mc.player == null)
+		{
+			clearSwap();
+			clearStun();
+			return;
+		}
+		if(stunTarget != null && (shields.now() >= stunWindowEnd
+			|| !stunTarget.isAlive() || stunTarget.level() != mc.level))
+			clearStun();
+
+		// the player (or something else) changed slot: their choice wins
+		if(swappedSlot >= 0 && selected() != swappedSlot)
+			clearSwap();
+
+		if(swappedSlot < 0 || stunFireAt >= 0)
+			return;
+		long now = shields.now();
+		if(now >= returnAt && now >= aimHoldUntil)
+			returnNow();
+	}
+
+	// --------------------------------------------------- AttackAssist hooks
+
+	@Override
+	public boolean wantsImmediateSwing(Entity target)
+	{
+		if(!isEnabled() || !smart() || trigger.is(Trigger.AIM) || !mayAct())
+			return false;
+		// only to fetch the axe: a held axe follows its normal cooldown
+		return !Weapons.breaksShields(mc.player.getMainHandItem())
+			&& shieldThreat(target, Phase.HIT) && breakerSlot(target) >= 0;
+	}
+
+	@Override
+	public boolean answersShield(Entity target)
+	{
+		return isEnabled() && smart() && mayAct() && breakerSlot(target) >= 0;
+	}
+
+	@Override
+	public boolean smashesOn(Entity target)
+	{
+		return isEnabled() && smart() && maceDive.on() && mayAct()
+			&& bestMace(target) >= 0;
+	}
+
+	@Override
+	public boolean holdsNextSwing()
+	{
+		return isEnabled() && stunFireAt >= 0;
+	}
+
+	// ------------------------------------------------------------- decision
+
+	private int choose(Entity target, Phase phase)
+	{
+		if(mode.is(Mode.SIMPLE))
+			return slot.intValue() - 1;
+		LocalPlayer p = mc.player;
+
+		if(shieldThreat(target, phase))
+			return breakerSlot(target);
+
+		double fall = p.fallDistance;
+		boolean falling =
+			fall > HitValue.SMASH_MIN_FALL && !p.isFallFlying();
+		double dist = Reach.toHitbox(p, target);
+		double baseReach = Reach.base(p);
+		Kind held = Weapons.kind(p.getMainHandItem());
+
+		if(phase == Phase.HIT && falling && stunTarget == target
+			&& shields.now() < stunWindowEnd)
+			return bestMace(target);
+
+		// aim with the spear's reach, land the hit with the mace
+		if(phase == Phase.HIT && spearDive.on() && falling
+			&& held == Kind.SPEAR && dist > baseReach)
+			return bestMace(target);
+
+		if(maceDive.on() && falling && held != Kind.MACE)
+		{
+			int mace = bestMace(target);
+			if(mace >= 0 && dist <= reachOf(mace))
+				return mace;
+		}
+
+		if(spearReach.on() && dist > baseReach)
+		{
+			if(held == Kind.SPEAR)
+				return selected();
+			int spear = findSpear(false);
+			if(spear >= 0)
+				return spear;
+		}
+
+		return bestScored(target, dist);
+	}
+
+	/** Highest-value hotbar item that can still reach the target. */
+	private int bestScored(Entity target, double dist)
+	{
+		LocalPlayer p = mc.player;
+		HitValue.Situation s = HitValue.Situation.of(p, target);
+		HitValue.Weights w = weights();
+		Kind preferred = prefer.get().kind;
+		boolean restrict = preferred != null && hotbarHas(preferred);
+
+		ItemStack heldStack = p.getMainHandItem();
+		double best = restrict && Weapons.kind(heldStack) != preferred
+			? Double.NEGATIVE_INFINITY : HitValue.of(heldStack, s, w);
+		int bestSlot = -1;
+
+		Inventory inv = p.getInventory();
+		for(int i = 0; i < 9; i++)
+		{
+			if(i == selected())
+				continue;
+			ItemStack stack = inv.getItem(i);
+			Kind kind = Weapons.kind(stack);
+			if(restrict && kind != preferred)
+				continue;
+			// spears are picked by the reach rules, not by score
+			if(kind == Kind.SPEAR && preferred != Kind.SPEAR)
+				continue;
+			if(!saver.on() && !Weapons.isCombatItem(stack))
+				continue;
+			if(Weapons.reachWith(p, stack) + 0.05 < dist)
+				continue;
+			double v = HitValue.of(stack, s, w);
+			// a margin keeps near-ties from flipping slots back and forth
+			if(v > best + 0.05)
+			{
+				best = v;
+				bestSlot = i;
+			}
+		}
+		return bestSlot;
+	}
+
+	private HitValue.Weights weights()
+	{
+		return new HitValue.Weights(damageEnchants.on(), fireAspect.on(),
+			looting.on(), maceDive.on(), breach.on(), saver.on());
+	}
+
+	private int bestMace(Entity target)
+	{
+		HitValue.Situation s = HitValue.Situation.of(mc.player, target);
+		HitValue.Weights w = new HitValue.Weights(false, false, false, true,
+			breach.on(), false);
+		int bestSlot = -1;
+		double best = Double.NEGATIVE_INFINITY;
+		for(int i = 0; i < 9; i++)
+		{
+			ItemStack stack = mc.player.getInventory().getItem(i);
+			if(Weapons.kind(stack) != Kind.MACE)
+				continue;
+			double v = HitValue.of(stack, s, w);
+			if(v > best)
+			{
+				best = v;
+				bestSlot = i;
+			}
+		}
+		return bestSlot;
+	}
+
+	private int findSpear(boolean wantLunge)
+	{
+		int fallback = -1;
+		for(int i = 0; i < 9; i++)
+		{
+			ItemStack stack = mc.player.getInventory().getItem(i);
+			if(Weapons.kind(stack) != Kind.SPEAR)
+				continue;
+			boolean lunge =
+				Weapons.level(stack, Weapons.enchant("lunge")) > 0;
+			if(lunge == wantLunge)
+				return i;
+			if(!wantLunge && fallback < 0)
+				fallback = i;
+		}
+		// for reach, a Lunge spear still beats no spear
+		return wantLunge ? -1 : fallback;
+	}
+
+	// --------------------------------------------------------------- shields
+
+	/** The target's shield would absorb our hit. */
+	private boolean shieldThreat(Entity target, Phase phase)
+	{
+		if(!smart() || !shieldBreaker.on()
+			|| !(target instanceof LivingEntity living))
+			return false;
+		if(shields.wouldBlock(target, mc.player))
+			return ShieldWatch.heldTicks(living) >= shieldHold.intValue();
+		// the blocking flag lags and flickers: trust a very recent sighting
+		return phase == Phase.HIT && !shields.isKnockedOut(target)
+			&& shields.ticksSinceUp(target) <= FLICKER_TICKS;
+	}
+
+	/** Slot with a shield-breaking item, or -1 (also while pacing). */
+	private int breakerSlot(Entity target)
+	{
+		if(!shieldThreat(target, Phase.HIT) && !shieldThreat(target, Phase.AIM))
+			return -1;
+		if(target.getId() == breakTargetId
+			&& shields.now() - breakTick < breakRest)
+			return -1;
+		if(Weapons.breaksShields(mc.player.getMainHandItem()))
+			return selected();
+		for(int i = 0; i < 9; i++)
+			if(Weapons.breaksShields(mc.player.getInventory().getItem(i)))
+				return i;
+		return -1;
+	}
+
+	private void stampBreakAttempt(Entity target)
+	{
+		breakTargetId = target.getId();
+		breakTick = shields.now();
+		// a retry before the result could arrive would be blind
+		int base = Math.max(retrySpacing.intValue(), Reach.pingTicks() + 2);
+		breakRest = base + random.nextInt(base / 2 + 1);
+	}
+
+	private void maybeArmStun(Entity target)
+	{
+		if(!stunSlam.on() || stunFireAt >= 0
+			|| mc.player.fallDistance <= HitValue.SMASH_MIN_FALL
+			|| bestMace(target) < 0)
+			return;
+		// the finisher must still be airborne: landing resets the fall
+		Descent d = Descent.predict(mc.player, 3);
+		if(d.landsWithin(1))
+			return;
+		long now = shields.now();
+		stunTarget = target;
+		stunFireAt = now + (d.landsWithin(2) ? 1 : 2);
+		stunWindowEnd = now + stunWindow.intValue();
+	}
+
+	private void fireFinisherIfDue()
+	{
+		if(stunFireAt < 0 || shields.now() < stunFireAt)
+			return;
+		stunFireAt = -1;
+		Entity target = stunTarget;
+		LocalPlayer p = mc.player;
+		if(p == null || target == null || !target.isAlive()
+			|| Compat.screen() != null || !mayAct()
+			|| p.fallDistance <= HitValue.SMASH_MIN_FALL)
+			return;
+		int mace = bestMace(target);
+		if(mace < 0 || Reach.toHitbox(p, target) > reachOf(mace))
+			return;
+
+		select(mace);
+		firingFinisher = true;
+		try
+		{
+			mc.gameMode.attack(p, target);
+		}finally
+		{
+			firingFinisher = false;
+		}
+		Compat.swing(true, true);
+		clearStun();
+	}
+
+	// --------------------------------------------------------------- slots
+
+	private boolean mayAct()
+	{
+		LocalPlayer p = mc.player;
+		if(p == null || mc.gameMode == null || p.isUsingItem())
+			return false;
+		if(!onlyWithWeapon.on())
+			return true;
+		Kind k = Weapons.kind(p.getMainHandItem());
+		// mid-swap the held item is ours, judge by the original weapon
+		if(swappedSlot >= 0 && originSlot >= 0)
+			k = Weapons.kind(p.getInventory().getItem(originSlot));
+		return k == Kind.SWORD || k == Kind.AXE || k == Kind.MACE
+			|| k == Kind.SPEAR || k == Kind.TRIDENT;
+	}
+
+	private int selected()
+	{
+		return mc.player.getInventory().getSelectedSlot();
+	}
+
+	private double reachOf(int slot)
+	{
+		return Weapons.reachWith(mc.player,
+			mc.player.getInventory().getItem(slot));
+	}
+
+	private boolean hotbarHas(Kind kind)
+	{
+		for(int i = 0; i < 9; i++)
+			if(Weapons.kind(mc.player.getInventory().getItem(i)) == kind)
+				return true;
+		return false;
+	}
+
+	private void select(int slot)
+	{
+		if(slot < 0 || slot > 8 || slot == selected())
+			return;
+		// swapping onto the original slot simply ends the swap
+		if(swappedSlot >= 0 && slot == originSlot)
+		{
+			mc.player.getInventory().setSelectedSlot(slot);
+			clearSwap();
+			return;
+		}
+		// chained swaps keep the very first slot as the way home
+		if(swappedSlot < 0)
+			originSlot = selected();
+		mc.player.getInventory().setSelectedSlot(slot);
+
+		if(!swapBack.on())
+		{
+			clearSwap();
+			return;
+		}
+		swappedSlot = slot;
+		int delay = swapBackDelay.intValue();
+		returnAt = shields.now() + delay
+			+ (delay > 0 ? random.nextInt(delay / 2 + 2) : 0);
+	}
+
+	private void returnNow()
+	{
+		if(mc.player != null && swappedSlot >= 0 && selected() == swappedSlot
+			&& originSlot >= 0)
+			mc.player.getInventory().setSelectedSlot(originSlot);
+		clearSwap();
+	}
+
+	private void clearSwap()
+	{
+		originSlot = -1;
+		swappedSlot = -1;
+		aimHoldUntil = 0;
+	}
+
+	private void clearStun()
+	{
+		stunTarget = null;
+		stunFireAt = -1;
+		stunWindowEnd = -1;
+	}
+}

@@ -1,0 +1,69 @@
+package com.baseline.client.compat;
+
+import java.util.function.Consumer;
+
+import com.mojang.blaze3d.platform.InputConstants;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.network.protocol.game.ServerboundSwingPacket;
+import net.minecraft.client.gui.screens.Screen;
+
+/** Version-specific access points (26.2). */
+public final class Compat
+{
+	private Compat()
+	{}
+	
+	public static Screen screen()
+	{
+		return Minecraft.getInstance().gui.screen();
+	}
+	
+	public static void setScreen(Screen screen)
+	{
+		Minecraft.getInstance().gui.setScreen(screen);
+	}
+	
+	public static boolean isKeyDown(int key)
+	{
+		return InputConstants.isKeyDown(Minecraft.getInstance().getWindow(), key);
+	}
+	
+	public static void registerHud(String id, Consumer<Canvas> painter)
+	{
+		Hud.register(id, painter);
+	}
+
+	/**
+	 * Main-hand swing after an automated attack.
+	 *
+	 * @param visual play the arm animation locally
+	 * @param packet tell the server (other players see the swing)
+	 */
+	public static void swing(boolean visual, boolean packet)
+	{
+		LocalPlayer p = Minecraft.getInstance().player;
+		if(p == null)
+			return;
+		if(visual && packet)
+			p.swing(InteractionHand.MAIN_HAND);
+		else if(visual)
+			p.swing(InteractionHand.MAIN_HAND, false);
+		else if(packet)
+			p.connection.send(new ServerboundSwingPacket(InteractionHand.MAIN_HAND));
+	}
+	
+	/** True while the player has hidden the HUD (F1). */
+	public static boolean hudHidden()
+	{
+		return Minecraft.getInstance().gui.hud.isHidden();
+	}
+	
+	/** Keyboard key for a key code from this version's input backend. */
+	public static InputConstants.Key key(int code)
+	{
+		return InputConstants.Type.KEYSYM.getOrCreate(code);
+	}
+}
