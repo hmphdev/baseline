@@ -246,6 +246,16 @@ skipped there. Against Paper 26.3 with GrimAC 2.3.75: no Grim flags; every
 check passes except the plain cross-type swaps (Simple, Smart iron→diamond),
 which Paper patches (see "Paper servers"); Paper mode passes.
 
+### CI
+
+`.github/workflows/ci.yml`, on every push and pull request:
+- **Build jars**: all four versions; the jars are an artifact of the run.
+- **In-game tests**: one runner per version (xvfb, software OpenGL and
+  Vulkan); results, log and screenshots are kept as artifacts.
+- **Release**: pushing a tag `v*` (e.g. `git tag v0.1.0 && git push origin
+  v0.1.0`) publishes a GitHub release with the jars, once every version's
+  tests passed.
+
 ## Layout
 
 ```
