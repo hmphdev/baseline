@@ -1,0 +1,21 @@
+{
+	"schemaVersion": 1,
+	"id": "baseline",
+	"version": "${version}",
+	"name": "Baseline",
+	"description": "Baseline client.",
+	"authors": ["Baseline"],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/baseline/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["com.baseline.client.Baseline"]
+	},
+	"mixins": ["baseline.mixins.json"],
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"fabric-api": "*",
+		"minecraft": "${mc_range}",
+		"java": ">=${java_version}"
+	}
+}

@@ -1,0 +1,78 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version '1.19.3' apply false
+}
+
+subprojects {
+	repositories {
+		maven { name = 'CentralMirror'; url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+	}
+
+	def obfuscated = project.property('obfuscated').toBoolean()
+	// Pre-26.1 versions ship obfuscated and need Mojang mappings + remapping.
+	// 26.1+ ships with real names, so no mappings and no remap step.
+	apply plugin: obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+
+	group = rootProject.property('maven_group')
+	version = "${rootProject.property('mod_version')}+mc${project.property('minecraft_version')}"
+	base { archivesName = rootProject.property('mod_id') }
+
+	def javaVersion = project.property('java_version') as int
+	java {
+		toolchain { languageVersion = JavaLanguageVersion.of(javaVersion) }
+		withSourcesJar()
+	}
+	tasks.withType(JavaCompile).configureEach {
+		options.encoding = 'UTF-8'
+		// Shared code must stay valid on the oldest target (Java 21).
+		options.release = javaVersion
+	}
+
+	sourceSets {
+		main {
+			java.srcDirs rootProject.file('src/main/java')
+			resources.srcDirs rootProject.file('src/main/resources')
+		}
+	}
+
+	loom {
+		mixin { defaultRefmapName = 'baseline.refmap.json' }
+		runs {
+			client {
+				runDir = '../../run'
+			}
+		}
+	}
+
+	dependencies {
+		minecraft "com.mojang:minecraft:${project.property('minecraft_version')}"
+		if(obfuscated) {
+			mappings loom.officialMojangMappings()
+			modImplementation "net.fabricmc:fabric-loader:${rootProject.property('loader_version')}"
+			modImplementation "net.fabricmc.fabric-api:fabric-api:${project.property('fabric_api_version')}"
+		} else {
+			implementation "net.fabricmc:fabric-loader:${rootProject.property('loader_version')}"
+			implementation "net.fabricmc.fabric-api:fabric-api:${project.property('fabric_api_version')}"
+		}
+	}
+
+	processResources {
+		def props = [
+			version: project.version,
+			mc_range: project.property('minecraft_range'),
+			java_version: javaVersion,
+			loader_version: rootProject.property('loader_version')
+		]
+		inputs.properties props
+		filesMatching(['fabric.mod.json', '*.mixins.json']) { expand props }
+	}
+
+	// Collect every version's jar in one place: build/libs at the root.
+	tasks.named('build') {
+		doLast {
+			copy {
+				from(obfuscated ? tasks.named('remapJar') : tasks.named('jar'))
+				into rootProject.layout.buildDirectory.dir('libs')
+			}
+		}
+	}
+}

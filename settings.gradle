@@ -1,0 +1,19 @@
+pluginManagement {
+	repositories {
+		maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+		// Google's Maven Central mirror: avoids Central's rate limits.
+		maven { name = 'CentralMirror'; url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+		gradlePluginPortal()
+	}
+}
+
+rootProject.name = 'baseline'
+
+// One subproject (and one jar) per supported Minecraft version.
+// Shared code lives in /src, per-version shims in /versions/<mc>/src.
+file('versions').listFiles().findAll { it.isDirectory() && new File(it, 'gradle.properties').exists() }
+	.sort { it.name }
+	.each { dir ->
+		include(":${dir.name}")
+		project(":${dir.name}").projectDir = dir
+	}
