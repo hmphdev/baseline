@@ -1,0 +1,11 @@
+{
+	"schemaVersion": 1,
+	"id": "baseline-gametest",
+	"version": "1.0.0",
+	"name": "Baseline game tests",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["com.baseline.gametest.BaselineClientTest"]
+	},
+	"depends": { "baseline": "*" }
+}

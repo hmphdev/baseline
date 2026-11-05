@@ -53,7 +53,7 @@ public final class ClickGui extends UiScreen
 		for(Category c : Category.values())
 		{
 			int defaultX = x;
-			POSITIONS.computeIfAbsent(c, k -> new int[]{defaultX, 10});
+			POSITIONS.computeIfAbsent(c, k -> new int[]{defaultX, 18});
 			x += Theme.PANEL_WIDTH + 8;
 		}
 	}

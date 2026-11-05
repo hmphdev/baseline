@@ -1,0 +1,139 @@
+# Baseline
+
+Fabric client for Minecraft **1.21.11, 26.1.x, 26.2 and 26.3**. Every
+version is built from one codebase, and each version gets its own jar.
+
+Modules: **TBot** (trigger bot) and **AttributeSwap** (same-tick item swap),
+plus a click GUI and a HUD.
+
+## Using it
+
+| | |
+|---|---|
+| Open the GUI | `Right Shift` (click the "GUI key" label bottom-right to change it) |
+| Toggle a module | left-click it |
+| Show settings | right-click it |
+| Bind a key | expand the module, click **Bind**, press a key (Esc/Backspace clears) |
+| Sliders | click or drag; options cycle with left/right click |
+
+The config is saved to `.minecraft/config/baseline.json`. Keys are stored by
+name, so one config works on every supported version.
+
+## Building
+
+Requires JDK 25 (Gradle and 26.x) and JDK 21 (1.21.11). Gradle picks both up
+automatically.
+
+```bash
+./gradlew build                      # all versions → build/libs/
+./gradlew :26.3:build                # one version
+./gradlew :1.21.11:runClient         # play-test a version
+```
+
+### In-game tests
+
+`src/gametest` boots the real client with an integrated server and checks
+the modules end to end:
+
+- TBot hits a target.
+- An AttributeSwap hit keeps sword damage while the stick takes the
+  durability hit.
+- It takes screenshots of the GUI and HUD.
+
+```bash
+xvfb-run -a ./gradlew :1.21.11:runClientGameTest   # headless
+```
+
+Screenshots land in `versions/<mc>/build/run/clientGameTest/screenshots/`.
+
+## Layout
+
+```
+src/main/java/com/baseline/client/
+  Baseline.java        entrypoint, wires services together
+  Modules.java         ← the one list of registered modules
+  module/              Module base class, categories, manager
+  setting/             Toggle, Slider, Choice (auto-rendered + auto-saved)
+  event/               EventBus + every event the hooks fire
+  mixin/               the only places that touch vanilla code
+  combat/              reusable combat services (see below)
+  modules/             the features themselves
+  gui/                 click GUI, HUD, theme
+  config/              JSON persistence
+  compat/Canvas.java   drawing interface implemented per version
+
+versions/<mc>/                       per-version build settings + shims
+versions/<mc>/src/.../compat/        Compat: screen, keys, HUD, swing
+versions/shared-26/src/.../compat/   code shared by all 26.x versions
+branding/                            logo sources (SVG) + renders (PNG)
+```
+
+### Combat services (reuse these in new modules)
+
+| Class | What it gives you |
+|---|---|
+| `TargetFilter` | Ready-made "who to attack" settings (players, mobs, teams, bots) |
+| `ShieldWatch` | Who's blocking, for how long, from which angle, and confirmed knock-outs (`Baseline.shields()`) |
+| `Weapons` | Item kind (sword/axe/mace/spear/…), shield-breaker check, reach per item, enchant levels |
+| `Reach` | Hitbox distance, next-tick reach, ping |
+| `Descent` | Predicts landing tick and remaining fall (mace timing) |
+| `HitValue` | What an item adds to a hit when swapped in |
+| `AttackAssist` | Interface that lets attackers (TBot, future auras) and helpers (AttributeSwap) cooperate without knowing each other |
+
+## Adding a module
+
+1. Create `modules/MyModule.java`:
+
+   ```java
+   public final class MyModule extends Module
+   {
+       private final Slider speed = add(new Slider("Speed", "How fast.", 1, 0, 5, 0.1));
+       private final Toggle fancy = add(new Toggle("Fancy", "Be fancy.", false));
+
+       public MyModule()
+       {
+           super("MyModule", "One-line description.", Category.COMBAT);
+       }
+
+       @Override
+       protected void onEnable()
+       {
+           // listeners added here are removed automatically on disable
+           listen(Events.InputPhase.class, e -> tick());
+       }
+
+       private void tick() { /* ... */ }
+   }
+   ```
+
+2. Add one line to `Modules.java`: `m.register(new MyModule());`
+
+That's all. The GUI, keybinds and config pick it up automatically. Use
+`visibleWhen(...)` on a setting to hide it unless another setting is on.
+
+New categories go in `module/Category.java`, and the GUI makes a panel for
+each one. If a module needs a game hook that no event covers yet, add a
+record to `event/Events.java` and fire it from a mixin. Modules never
+inject into vanilla code themselves.
+
+## Adding a Minecraft version
+
+1. `versions/<mc>/gradle.properties`, copied from the closest version. Set
+   `minecraft_version`, `minecraft_range`, `fabric_api_version`,
+   `java_version`, `obfuscated` and optionally `shared_src`.
+2. `versions/<mc>/src/main/java/com/baseline/client/compat/Compat.java`,
+   copied from the closest version.
+3. `./gradlew :<mc>:build`. Compile errors point at whatever Mojang
+   renamed. Fix them in `Compat` (or a new shim), not in shared code.
+4. `./gradlew :<mc>:runClientGameTest`.
+
+Known per-version differences already handled:
+
+| Change | Versions |
+|---|---|
+| Rendering is `GuiGraphics` → `GuiGraphicsExtractor` ("extract" methods) | 26.1+ |
+| `Minecraft.screen` → `Minecraft.gui.screen()` | 26.2+ |
+| `options.hideGui` → `gui.hud.isHidden()` | 26.2+ |
+| GLFW → SDL input, `KEYSYM` → `KEYBOARD` | 26.3 |
+| Swing packet removed (server derives swing from the attack) | 26.3 |
+| Unobfuscated game: no mappings, no remap step | 26.1+ |
