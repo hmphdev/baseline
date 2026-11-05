@@ -78,4 +78,15 @@ public final class Compat
 	{
 		return packet.id();
 	}
+
+	private static final org.joml.Matrix4f VIEW = new org.joml.Matrix4f();
+	
+	/** Feeds {@link View} from the camera, before HUD world overlays. */
+	public static void updateView()
+	{
+		var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+		var pos = camera.position();
+		View.setCombined(camera.getViewRotationProjectionMatrix(VIEW), pos.x,
+			pos.y, pos.z);
+	}
 }

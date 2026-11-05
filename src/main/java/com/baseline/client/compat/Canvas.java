@@ -50,4 +50,11 @@ public interface Canvas
 			fill(x1 + inset, y2 - 1 - i, x2 - inset, y2 - i, argb);
 		}
 	}
+
+	/**
+	 * Straight, continuous line from (x1, y1) to (x2, y2), {@code width}
+	 * GUI pixels thick (fractions allowed: 1 / GUI scale is one screen
+	 * pixel). Drawn as one rotated quad, so it has no stair steps.
+	 */
+	void line(float x1, float y1, float x2, float y2, float width, int argb);
 }

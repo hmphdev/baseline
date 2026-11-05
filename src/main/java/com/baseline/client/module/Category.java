@@ -3,6 +3,7 @@ package com.baseline.client.module;
 public enum Category
 {
 	COMBAT("Combat"),
+	RENDER("Render"),
 	CLIENT("Client");
 	
 	private final String label;

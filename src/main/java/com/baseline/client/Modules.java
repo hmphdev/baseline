@@ -7,6 +7,10 @@ import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.AntiWeb;
+import com.baseline.client.modules.ChestESP;
+import com.baseline.client.modules.ItemESP;
+import com.baseline.client.modules.MobESP;
+import com.baseline.client.modules.PlayerESP;
 
 /**
  * The single place where features are registered. To add a module: create a
@@ -25,6 +29,12 @@ final class Modules
 		m.register(new JumpReset());
 		m.register(new WebAura());
 		m.register(new AntiWeb());
+		
+		// Render
+		m.register(new PlayerESP());
+		m.register(new MobESP());
+		m.register(new ItemESP());
+		m.register(new ChestESP());
 		
 		// Client
 		m.register(new HudModule());

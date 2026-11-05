@@ -49,6 +49,8 @@ public final class Baseline implements ClientModInitializer
 			config.saveIfDirty();
 		});
 		
+		// world overlays first: the module list stays on top
+		Compat.registerHud("esp", new com.baseline.client.render.EspHud()::paint);
 		Compat.registerHud("module_list", new ModuleListHud(modules)::paint);
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> config.save());
 	}

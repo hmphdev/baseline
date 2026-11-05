@@ -10,6 +10,9 @@ import com.baseline.client.Baseline;
 import com.baseline.client.event.Events;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
+
+import com.baseline.client.render.Esp;
 
 @Mixin(Minecraft.class)
 abstract class MinecraftMixin
@@ -25,5 +28,15 @@ abstract class MinecraftMixin
 	{
 		Minecraft mc = (Minecraft)(Object)this;
 		Baseline.events().post(new Events.AttackKey(mc.hitResult));
+	}
+
+	/** ESP glow: the vanilla outline, visible through walls. */
+	@Inject(method = "shouldEntityAppearGlowing", at = @At("HEAD"),
+		cancellable = true)
+	private void baseline$espGlow(Entity entity,
+		CallbackInfoReturnable<Boolean> cir)
+	{
+		if(Esp.glowColor(entity) >= 0)
+			cir.setReturnValue(true);
 	}
 }

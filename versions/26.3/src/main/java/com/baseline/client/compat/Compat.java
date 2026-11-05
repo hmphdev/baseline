@@ -36,16 +36,25 @@ public final class Compat
 	}
 
 	/**
-	 * Main-hand swing after an automated attack. In 26.3+ the server derives
-	 * the swing from the attack itself, so only the local animation is ours.
+	 * Main-hand swing after an automated attack, like vanilla 26.3's
+	 * startAttack: the local animation, then a punch packet (the swing
+	 * everyone else sees). Anti-cheats expect that packet after every
+	 * attack (Grim PacketOrderB cancels the next attack without it).
+	 *
+	 * @param visual play the arm animation locally
+	 * @param packet send the punch packet
 	 */
 	public static void swing(boolean visual, boolean packet)
 	{
 		LocalPlayer p = Minecraft.getInstance().player;
-		if(p == null || !visual)
+		if(p == null)
 			return;
-		p.swing(InteractionHand.MAIN_HAND,
-			p.getMainHandItem().getAttackAnimation(), false);
+		if(visual)
+			p.swing(InteractionHand.MAIN_HAND,
+				p.getMainHandItem().getAttackAnimation(), false);
+		if(packet)
+			p.connection.send(
+				net.minecraft.network.protocol.game.ServerboundPunchPacket.INSTANCE);
 	}
 	
 	/**
@@ -76,5 +85,16 @@ public final class Compat
 		net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket packet)
 	{
 		return packet.id();
+	}
+
+	private static final org.joml.Matrix4f VIEW = new org.joml.Matrix4f();
+	
+	/** Feeds {@link View} from the camera, before HUD world overlays. */
+	public static void updateView()
+	{
+		var camera = Minecraft.getInstance().gameRenderer.mainCamera();
+		var pos = camera.position();
+		View.setCombined(camera.getViewRotationProjectionMatrix(VIEW), pos.x,
+			pos.y, pos.z);
 	}
 }

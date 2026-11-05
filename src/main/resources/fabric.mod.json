@@ -11,7 +11,7 @@
 	"entrypoints": {
 		"client": ["com.baseline.client.Baseline"]
 	},
-	"mixins": ["baseline.mixins.json"],
+	"mixins": ["baseline.mixins.json", "baseline.version.mixins.json"],
 	"depends": {
 		"fabricloader": ">=0.17.0",
 		"fabric-api": "*",

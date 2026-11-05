@@ -13,6 +13,10 @@ import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.AntiWeb;
+import com.baseline.client.modules.ChestESP;
+import com.baseline.client.modules.MobESP;
+import com.baseline.client.compat.View;
+import com.baseline.client.render.EspTarget;
 import com.baseline.client.setting.Choice;
 import com.baseline.client.setting.Setting;
 
@@ -56,6 +60,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 	private boolean knockoutDone;
 	private int axeHitsSeen;
 	private TestServerContext server;
+	/** Set when testing against a real server (BASELINE_SERVER=host:port). */
+	private Rcon rcon;
 	private final List<String> results = new ArrayList<>();
 
 	@Override
@@ -69,6 +75,12 @@ public final class BaselineClientTest implements FabricClientGameTest
 			mc.options.framerateLimit().set(30);
 			mc.options.menuBackgroundBlurriness().set(0);
 		});
+		String remote = System.getenv("BASELINE_SERVER");
+		if(remote != null)
+		{
+			runRemote(remote);
+			return;
+		}
 		try(TestSingleplayerContext sp = ctx.worldBuilder()
 			.adjustSettings(state -> {
 				var all = new ArrayList<>(state.getNormalPresetList());
@@ -95,6 +107,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testAntiWeb();
 				return;
 			}
+			if("esp".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testEsp();
+				return;
+			}
 			if("gui".equals(System.getenv("BASELINE_ONLY")))
 			{
 				screenshots();
@@ -110,6 +127,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testTBotAlone();
 			testSimpleSwap();
 			testSmartSharpness();
+			testPaperMode();
 			testJumpCrits();
 			testMaceDive();
 			testShieldHold();
@@ -125,6 +143,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testDive("While aiming: mace dive", "AIM", false);
 			testDive("Spear dive (on hit): spear reach, mace smash", "HIT", true);
 			testDive("While aiming: spear dive", "AIM", true);
+			testEsp();
 			screenshots();
 		}finally
 		{
@@ -133,6 +152,87 @@ public final class BaselineClientTest implements FabricClientGameTest
 		}
 		if(results.stream().anyMatch(r -> r.startsWith("FAIL")))
 			throw new AssertionError("Some Baseline checks failed, see log");
+	}
+
+	/**
+	 * The same scenarios on a real server (e.g. Paper with an anti-cheat):
+	 * commands go over RCON, everything else is read from the client. Checks
+	 * that need server internals (raising a mob's shield, the server-side
+	 * re-check) are skipped; the anti-cheat is the judge there.
+	 */
+	private void runRemote(String address)
+	{
+		String host = address.contains(":") ? address.substring(0,
+			address.indexOf(':')) : address;
+		int rconPort = Integer.parseInt(
+			System.getenv().getOrDefault("BASELINE_RCON_PORT", "25575"));
+		try
+		{
+			rcon = new Rcon(host, rconPort,
+				System.getenv().getOrDefault("BASELINE_RCON_PASSWORD", ""));
+		}catch(java.io.IOException e)
+		{
+			throw new RuntimeException(e);
+		}
+		ctx.runOnClient(mc -> net.minecraft.client.gui.screens.ConnectScreen
+			.startConnecting(new net.minecraft.client.gui.screens.TitleScreen(),
+				mc, net.minecraft.client.multiplayer.resolver.ServerAddress
+					.parseString(address),
+				new net.minecraft.client.multiplayer.ServerData("Test",
+					address,
+					net.minecraft.client.multiplayer.ServerData.Type.OTHER),
+				false, null));
+		ctx.waitFor(mc -> mc.player != null && mc.level != null
+			&& Compat.screen() == null, 1200);
+		String name = ctx.computeOnClient(mc -> mc.getUser().getName());
+		log("connected to " + address + " as " + name);
+		try
+		{
+			ctx.waitTicks(40);
+			cmd("gamerule doMobSpawning false");
+			cmd("gamerule doDaylightCycle false");
+			cmd("time set noon");
+			cmd("difficulty easy");
+			cmd("gamemode survival @a");
+			cmd("effect give @a resistance infinite 255 true");
+			cmd("effect give @a saturation infinite 255 true");
+			cmd("fill -6 -61 -6 6 -61 12 grass_block");
+			ctx.waitTicks(20);
+			
+			String only = System.getenv("BASELINE_ONLY");
+			if(only == null || only.contains("combat"))
+			{
+				testTBotAlone();
+				testSimpleSwap();
+				testSmartSharpness();
+				testPaperMode();
+				testJumpCrits();
+				testMaceDive();
+				testAimHoldsBetterWeapon();
+				testDive("While aiming: mace dive", "AIM", false);
+				testDive("Spear dive (on hit): spear reach, mace smash", "HIT",
+					true);
+				testDive("While aiming: spear dive", "AIM", true);
+			}
+			if(only == null || only.contains("move"))
+				testJumpReset();
+			if(only == null || only.contains("web"))
+			{
+				testWebAura();
+				testAntiWeb();
+			}
+		}finally
+		{
+			log("==== SUMMARY ====");
+			results.forEach(BaselineClientTest::log);
+			ctx.runOnClient(mc -> mc.disconnectWithProgressScreen());
+			ctx.waitTicks(20);
+			try
+			{
+				rcon.close();
+			}catch(java.io.IOException e)
+			{}
+		}
 	}
 
 	// ---------------------------------------------------------------- tests
@@ -406,7 +506,9 @@ public final class BaselineClientTest implements FabricClientGameTest
 			// a real melee hit from the husk, with its extra attack
 			// knockback (like a sprint hit), on cue instead of when its AI
 			// feels like it
-			server.runOnServer(srv -> {
+			if(rcon != null)
+				cmd("damage @p 1 minecraft:mob_attack by @e[type=husk,limit=1]");
+			else server.runOnServer(srv -> {
 				var sp = srv.getPlayerList().getPlayers().get(0);
 				Husk h = husk(sp.level());
 				if(h != null)
@@ -509,8 +611,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 			w.setEnabled(true);
 		});
 		boolean placed = false, recheck = false;
+		// on a real server, setting our velocity directly would be a
+		// movement cheat of the test's own: strafe with the real key there
+		boolean strafeKey = rcon != null && sideSpeed > 0;
+		if(strafeKey)
+			ctx.getInput().holdKey(o -> o.keyLeft);
 		Runnable push = () -> {
-			if(sideSpeed > 0)
+			if(sideSpeed > 0 && !strafeKey)
 				ctx.runOnClient(mc -> mc.player.setDeltaMovement(-sideSpeed,
 					mc.player.getDeltaMovement().y, 0));
 		};
@@ -526,11 +633,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 			// our look from there, like an anti-cheat's post-move re-check
 			push.run();
 			ctx.waitTick();
-			recheck = server.computeOnServer(s -> {
+			recheck = rcon != null || server.computeOnServer(s -> {
 				var sp = s.getPlayerList().getPlayers().get(0);
 				return postMoveRecheck(sp);
 			});
 		}
+		if(strafeKey)
+			ctx.getInput().releaseKey(o -> o.keyLeft);
 		ctx.waitTicks(6);
 		int slot = selected();
 		int webs = countWebs();
@@ -584,6 +693,14 @@ public final class BaselineClientTest implements FabricClientGameTest
 
 	private int countWebs()
 	{
+		if(rcon != null)
+			return ctx.computeOnClient(mc -> {
+				int n = 0;
+				for(BlockPos b : BlockPos.betweenClosed(-3, -60, -3, 3, -57, 8))
+					if(mc.level.getBlockState(b).is(Blocks.COBWEB))
+						n++;
+				return n;
+			});
 		return server.computeOnServer(s -> {
 			var level = s.getPlayerList().getPlayers().get(0).level();
 			int n = 0;
@@ -616,7 +733,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 		// the same look runs parallel past the block, so the re-check misses
 		Webbed movingUnsafe = web(4.85, 5.0F, 21.94F, false, 0.3);
 		Webbed movingSafe = web(4.85, 5.0F, 21.94F, true, 0.3);
-		pass("WebAura: Movement-safe skips a click the move would break",
+		if(rcon != null)
+			// no server-side re-check here: the anti-cheat log is the judge
+			log("WebAura while strafing (real keys): unsafe " + movingUnsafe
+				+ " safe " + movingSafe);
+		else pass("WebAura: Movement-safe skips a click the move would break",
 			movingUnsafe.placed() && !movingUnsafe.serverRecheck()
 				&& !movingSafe.placed(),
 			"unsafe " + movingUnsafe + " safe " + movingSafe);
@@ -662,8 +783,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 			cmd("setblock 0 -59 0 cobweb");
 		ctx.waitTicks(3);
 		BlockPos head = new BlockPos(0, -59, 0);
-		boolean placed = server.computeOnServer(s -> s.getPlayerList()
-			.getPlayers().get(0).level().getBlockState(head).is(Blocks.COBWEB));
+		boolean placed = rcon != null
+			? ctx.computeOnClient(mc -> mc.level.getBlockState(head)
+				.is(Blocks.COBWEB))
+			: server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0)
+				.level().getBlockState(head).is(Blocks.COBWEB));
 		if(!placed)
 			return new Unwebbed(false, -2, -2, false, -1);
 
@@ -681,8 +805,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 		{
 			ctx.waitTick();
 			tool = Math.max(tool, selected());
-			boolean gone = server.computeOnServer(s -> s.getPlayerList()
-				.getPlayers().get(0).level().getBlockState(head).isAir());
+			boolean gone = rcon != null
+				? ctx.computeOnClient(mc -> mc.level.getBlockState(head)
+					.isAir())
+				: server.computeOnServer(s -> s.getPlayerList().getPlayers()
+					.get(0).level().getBlockState(head).isAir());
 			if(gone)
 				ticks = i + 1;
 		}
@@ -762,10 +889,15 @@ public final class BaselineClientTest implements FabricClientGameTest
 		{
 			ctx.runOnClient(mc -> lookAt(mc.player, strip));
 			ctx.waitTick();
-			airborne = server.computeOnServer(s -> {
-				Husk h = husk(s.getPlayerList().getPlayers().get(0).level());
-				return h != null && !h.onGround();
-			});
+			airborne = rcon != null
+				? ctx.computeOnClient(mc -> {
+					Husk h = husk(mc.level);
+					return h != null && !h.onGround();
+				})
+				: server.computeOnServer(s -> {
+					Husk h = husk(s.getPlayerList().getPlayers().get(0).level());
+					return h != null && !h.onGround();
+				});
 			webbed = countWebs() > 0;
 			before = webbed && airborne;
 		}
@@ -774,11 +906,18 @@ public final class BaselineClientTest implements FabricClientGameTest
 		{
 			ctx.runOnClient(mc -> lookAt(mc.player, strip));
 			ctx.waitTick();
-			recheck = server.computeOnServer(s ->
+			recheck = rcon != null || server.computeOnServer(s ->
 				postMoveRecheck(s.getPlayerList().getPlayers().get(0)));
 		}
 		ctx.waitTicks(10);
-		boolean inHead = server.computeOnServer(s -> {
+		boolean inHead = rcon != null
+			? ctx.computeOnClient(mc -> {
+				Husk h = husk(mc.level);
+				return mc.level.getBlockState(headCell).is(Blocks.COBWEB)
+					&& h != null
+					&& h.getBoundingBox().intersects(new AABB(headCell));
+			})
+			: server.computeOnServer(s -> {
 			var level = s.getPlayerList().getPlayers().get(0).level();
 			Husk h = husk(level);
 			return level.getBlockState(headCell).is(Blocks.COBWEB) && h != null
@@ -874,6 +1013,85 @@ public final class BaselineClientTest implements FabricClientGameTest
 			"axe hit " + (axeHitsSeen > 0) + " hits " + hits);
 	}
 	
+	private void testEsp()
+	{
+		arena("diamond_sword");
+		cmd("fill -4 -60 2 4 -57 8 air");
+		cmd("setblock -1 -60 4 chest[facing=north,type=single]");
+		// facing north, the left half connects east
+		cmd("setblock 1 -60 4 chest[facing=north,type=left]");
+		cmd("setblock 2 -60 4 chest[facing=north,type=right]");
+		cmd("setblock -3 -60 4 ender_chest[facing=north]");
+		cmd("summon husk 0.5 -60 6 {NoAI:1b,Rotation:[180f,0f],"
+			+ "PersistenceRequired:1b}");
+		cmd("tp @a 0.5 -60 0.5 0 0");
+		ctx.waitTicks(5);
+		module(ChestESP.class, m -> {
+			choice(m, "Style", "BOX_TRACERS");
+			m.setEnabled(true);
+		});
+		module(MobESP.class, m -> {
+			choice(m, "Style", "ALL");
+			set(m, "Names", true);
+			m.setEnabled(true);
+		});
+		ctx.waitTicks(20);
+
+		int chests = ctx.computeOnClient(
+			mc -> Baseline.modules().get(ChestESP.class).count());
+		pass("ChestESP: finds a chest, a double chest (one box), an ender chest",
+			chests == 3, "found " + chests);
+
+		// the view must project a point straight ahead onto the crosshair,
+		// and one to our right (facing +z, right is -x) right of it
+		float[] probe = ctx.computeOnClient(mc -> {
+			var look = mc.player.getViewVector(1);
+			double x = View.camX() + look.x * 10, y = View.camY() + look.y * 10,
+				z = View.camZ() + look.z * 10;
+			float[] ahead = new float[2], right = new float[2];
+			boolean a = View.project(x, y, z, ahead);
+			boolean r = View.project(x - 2, y, z, right);
+			return new float[]{a && r ? 1 : 0, ahead[0], ahead[1], right[0],
+				mc.getWindow().getGuiScaledWidth() / 2f,
+				mc.getWindow().getGuiScaledHeight() / 2f};
+		});
+		boolean centered = probe[0] == 1 && Math.abs(probe[1] - probe[4]) < 1.5
+			&& Math.abs(probe[2] - probe[5]) < 1.5 && probe[3] > probe[1] + 5;
+		pass("ESP: world points project onto the screen correctly",
+			centered, java.util.Arrays.toString(probe));
+
+		boolean[] glow = ctx.computeOnClient(mc -> {
+			Husk h = husk(mc.level);
+			return new boolean[]{h != null && mc.shouldEntityAppearGlowing(h),
+				h != null && h.getTeamColor() == 0xFF5A5A};
+		});
+		pass("MobESP: glow outlines a hostile in red",
+			glow[0] && glow[1], "glowing " + glow[0] + " red " + glow[1]);
+
+		// "Box + tracers" style modes: every target gets a frame and a tracer
+		boolean[] tracer = ctx.computeOnClient(mc -> {
+			var mob = new java.util.ArrayList<EspTarget>();
+			var chest = new java.util.ArrayList<EspTarget>();
+			Baseline.modules().get(MobESP.class).collect(1, mob);
+			Baseline.modules().get(ChestESP.class).collect(1, chest);
+			return new boolean[]{!mob.isEmpty() && mob.stream()
+				.allMatch(t -> t.frame() && t.tracer()), !chest.isEmpty()
+				&& chest.stream().allMatch(t -> t.frame() && t.tracer())};
+		});
+		pass("ESP: box + tracers modes (mobs and chests)",
+			tracer[0] && tracer[1], "mob " + tracer[0] + " chest " + tracer[1]);
+
+		ctx.takeScreenshot("baseline-esp");
+		module(ChestESP.class, m -> m.setEnabled(false));
+		module(MobESP.class, m -> m.setEnabled(false));
+		boolean off = ctx.computeOnClient(mc -> {
+			Husk h = husk(mc.level);
+			return h != null && !mc.shouldEntityAppearGlowing(h);
+		});
+		pass("MobESP: glow stops when disabled", off, "off " + off);
+		cmd("fill -4 -60 2 4 -57 8 air");
+	}
+
 	private void screenshots()
 	{
 		arena("diamond_sword", "stick");
@@ -948,6 +1166,35 @@ public final class BaselineClientTest implements FabricClientGameTest
 	}
 
 	/** Default "everything predictable" settings for both modules. */
+	/**
+	 * Paper mode: no attack-tick swap to another item type (Paper would
+	 * reset the charge), but a same-type enchant swap still happens.
+	 */
+	private void testPaperMode()
+	{
+		arena("diamond_sword", "iron_sword[enchantments={sharpness:5}]");
+		spawnGolem(3.2);
+		defaults();
+		module(AttributeSwap.class, a -> set(a, "Paper mode", true));
+		List<Float> cross = run(50, never(), true, true);
+		int ironWear = wear(1);
+		pass("Paper mode: skips the swap to another item type",
+			cross.size() >= 2 && cross.stream().allMatch(h -> h >= 6.9)
+				&& ironWear == 0,
+			cross + " iron wear " + ironWear);
+
+		arena("diamond_sword", "diamond_sword[enchantments={sharpness:5}]");
+		spawnGolem(3.2);
+		defaults();
+		module(AttributeSwap.class, a -> set(a, "Paper mode", true));
+		List<Float> same = run(50, never(), true, true);
+		int plainWear = wear(0), sharpWear = wear(1);
+		pass("Paper mode: same-type enchant swap (Sharpness V)",
+			same.size() >= 2 && same.stream().allMatch(h -> h >= 9.9)
+				&& plainWear == 0 && sharpWear > 0,
+			same + " wear plain " + plainWear + " sharp " + sharpWear);
+	}
+
 	private void defaults()
 	{
 		module(TBot.class, t -> {
@@ -969,6 +1216,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			set(a, "Stun slam", false);
 			set(a, "Shield hold", 4.0);
 			set(a, "Retry spacing", 4.0);
+			set(a, "Paper mode", false);
 		});
 	}
 
@@ -1048,6 +1296,14 @@ public final class BaselineClientTest implements FabricClientGameTest
 
 	private float targetHealth()
 	{
+		if(rcon != null)
+			return ctx.computeOnClient(mc -> {
+				for(Entity e : mc.level.entitiesForRendering())
+					if((e instanceof IronGolem || e instanceof Husk)
+						&& e.isAlive())
+						return ((LivingEntity)e).getHealth();
+				return 0f;
+			});
 		return server.computeOnServer(s -> {
 			for(var level : s.getAllLevels())
 				for(Entity e : level.getAllEntities())
@@ -1075,7 +1331,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 
 	private void cmd(String command)
 	{
-		server.runCommand(command);
+		if(rcon != null)
+		{
+			String reply = rcon.command(command);
+			if(!reply.isBlank())
+				log("rcon> " + command + " : " + reply.strip());
+		}else
+			server.runCommand(command);
 	}
 
 	private int wear(int slot)

@@ -84,4 +84,11 @@ public final class Compat
 	{
 		return packet.getId();
 	}
+
+	/**
+	 * Feeds {@link View} before HUD world overlays. On 1.21.11 a mixin on the
+	 * level renderer captures the frame's matrices, so nothing to do here.
+	 */
+	public static void updateView()
+	{}
 }

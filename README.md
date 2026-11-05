@@ -5,8 +5,9 @@ version is built from one codebase, and each version gets its own jar.
 
 Modules: **TBot** (trigger bot), **AttributeSwap** (same-tick item swap),
 **JumpReset** (jump on the knockback tick), **WebAura** (cobweb where your
-crosshair already points) and **AntiWeb** (breaks webs put on you), plus a
-click GUI and a HUD.
+crosshair already points), **AntiWeb** (breaks webs put on you) and ESP
+(**PlayerESP**, **MobESP**, **ItemESP**, **ChestESP**), plus a click GUI and
+a HUD.
 
 WebAura never rotates you. It only clicks the exact block and face under your
 crosshair, from the hotbar (no inventory clicks), never in a tick with an
@@ -32,6 +33,24 @@ JumpReset never moves the player itself. It taps the real jump key in the
 normal input step on the tick the knockback arrives, so vanilla does the jump
 (ground check, jump delay, sprint push) exactly like a player pressing space
 at that moment. It only jumps when that helps: sprinting and pushed backwards.
+
+ESP draws on the HUD: each target's world box is projected to a 2D frame
+(with optional fill, health bar, label and tracer), using the same camera
+matrices the world was drawn with. Entity ESPs can also use the game's own
+glow outline, visible through walls. ChestESP rescans loaded chunks twice a
+second instead of every frame.
+
+### Paper servers
+
+Stock Paper (`unsupported-settings.update-equipment-on-player-actions: true`
+in `paper-global.yml`) applies your held item the moment you change slot,
+and resets your attack charge when the item type changes. There, an
+attack-tick swap to a different item type lands at almost no charge.
+Turn on AttributeSwap's **Paper mode** on such servers: attack-tick swaps
+then only happen between items of the same type (e.g. two diamond swords
+with different enchants, which keeps the full charge), while aim swaps,
+mace and spear dives and the shield axe still happen. Servers that turn
+that Paper setting off behave like vanilla, so leave Paper mode off there.
 
 ## Using it
 
@@ -81,7 +100,13 @@ the modules end to end:
 - AntiWeb: an opponent's head web is broken with the sword and the slot
   switches back; your own head web (a real right-click) is left alone, and
   is broken once "Skip own webs" is off.
-- Screenshots of the GUI and HUD.
+- Paper mode: no swap to another item type in the attack tick, but a
+  same-type Sharpness swap still lands the boosted hit.
+- ESP: a point straight ahead projects onto the crosshair (and one to the
+  right lands right of it); ChestESP finds a chest, a double chest (one
+  box) and an ender chest; MobESP's glow outlines a hostile in red and
+  stops when disabled.
+- Screenshots of the GUI, HUD and ESP.
 
 Vanilla only lets axes disable *player* shields, so the shield tests
 emulate the knock-out on the shield-holding husk (server stops its block
@@ -98,6 +123,23 @@ xvfb-run -a ./gradlew :1.21.11:runClientGameTest   # headless
 and run with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`.
 
 Screenshots land in `versions/<mc>/build/run/clientGameTest/screenshots/`.
+
+#### Against a real server (e.g. Paper + GrimAC)
+
+The same scenarios can run against a real server: commands go over RCON,
+everything else is read from the client, and the anti-cheat's log is the
+judge. Enable RCON and turn off the whitelist (`online-mode=false`), then:
+
+```bash
+BASELINE_SERVER=127.0.0.1:25565 BASELINE_RCON_PASSWORD=<password> \
+  ./gradlew :26.3:runClientGameTest
+```
+
+`BASELINE_ONLY=combat`, `move` or `web` runs one group. Checks that need
+server internals (raising a mob's shield, the server-side re-cast) are
+skipped there. Against Paper 26.3 with GrimAC 2.3.75: no Grim flags; every
+check passes except the plain cross-type swaps (Simple, Smart iron→diamond),
+which Paper patches (see "Paper servers"); Paper mode passes.
 
 ## Layout
 

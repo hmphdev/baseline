@@ -122,6 +122,14 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final Slider slot = add(new Slider("Slot",
 		"Hotbar slot to swap to in Simple mode.", 2, 1, 9, 1))
 		.visibleWhen(() -> mode.is(Mode.SIMPLE));
+	private final Toggle paperMode = add(new Toggle("Paper mode",
+		"For servers that apply your held item the moment you change slot"
+			+ " (stock Paper). There a swap to a different item type in the"
+			+ " attack tick resets your charge, so the hit lands weak. Paper"
+			+ " mode only swaps in the attack tick between items of the same"
+			+ " type (e.g. two diamond swords with different enchants). Aim"
+			+ " swaps, mace and spear dives and the shield axe still happen.",
+		false));
 	private final Toggle swapOnMiss = add(new Toggle("Swap on miss",
 		"Simple mode: also swap when the swing hits nothing.", false))
 		.visibleWhen(() -> mode.is(Mode.SIMPLE));
@@ -415,7 +423,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private int choose(Entity target, Phase phase)
 	{
 		if(mode.is(Mode.SIMPLE))
-			return slot.intValue() - 1;
+		{
+			int simple = slot.intValue() - 1;
+			return phase == Phase.HIT && !keepsCharge(simple) ? -1 : simple;
+		}
 		LocalPlayer p = mc.player;
 
 		if(shieldThreat(target, phase))
@@ -450,11 +461,27 @@ public final class AttributeSwap extends Module implements AttackAssist
 				.level(p.getMainHandItem(), Weapons.enchant("lunge")) > 0))
 				return selected();
 			int spear = findSpear(false);
-			if(spear >= 0)
+			if(spear >= 0 && (phase == Phase.AIM || keepsCharge(spear)))
 				return spear;
 		}
 
 		return bestScored(target, dist, phase == Phase.AIM);
+	}
+
+	/**
+	 * Whether swapping to {@code slot} in the attack tick keeps the attack
+	 * charge. Always true on vanilla-like servers (the swap is applied at
+	 * the player's next tick, after the hit). In Paper mode only for the
+	 * same item type: Paper applies the swap at once and resets the charge
+	 * when the item type changes.
+	 */
+	private boolean keepsCharge(int slot)
+	{
+		if(!paperMode.on())
+			return true;
+		ItemStack held = mc.player.getMainHandItem();
+		ItemStack next = mc.player.getInventory().getItem(slot);
+		return ItemStack.isSameItem(held, next);
 	}
 
 	private boolean smashFall()
@@ -519,6 +546,9 @@ public final class AttributeSwap extends Module implements AttackAssist
 			if(!saver.on() && !Weapons.isCombatItem(stack))
 				continue;
 			if(Weapons.reachWith(p, stack) + 0.05 < dist)
+				continue;
+			// own == false: decided in the attack tick
+			if(!own && !keepsCharge(i))
 				continue;
 			double v = HitValue.of(stack, s, w, own);
 			// a margin keeps near-ties from flipping slots back and forth

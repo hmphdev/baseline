@@ -55,4 +55,22 @@ final class ExtractorCanvas implements Canvas
 	{
 		g.disableScissor();
 	}
+
+	@Override
+	public void line(float x1, float y1, float x2, float y2, float width,
+		int argb)
+	{
+		float dx = x2 - x1, dy = y2 - y1;
+		float len = (float)Math.sqrt(dx * dx + dy * dy);
+		if(len < 0.01f)
+			return;
+		var pose = g.pose();
+		pose.pushMatrix();
+		pose.translate(x1, y1);
+		pose.rotate((float)Math.atan2(dy, dx));
+		pose.translate(0, -width / 2);
+		pose.scale(len, width);
+		g.fill(0, 0, 1, 1, argb);
+		pose.popMatrix();
+	}
 }
