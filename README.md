@@ -44,6 +44,9 @@ the modules end to end:
 xvfb-run -a ./gradlew :1.21.11:runClientGameTest   # headless
 ```
 
+26.3 renders through SDL. On a headless Linux box, install `mesa-vulkan-drivers`
+and run with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`.
+
 Screenshots land in `versions/<mc>/build/run/clientGameTest/screenshots/`.
 
 ## Layout
