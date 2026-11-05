@@ -1808,6 +1808,22 @@ public final class BaselineClientTest implements FabricClientGameTest
 				ok++;
 		pass("EnchantCracker: every predicted enchant matches the real one",
 			ok == rounds.length, ok + " of " + rounds.length + " rounds exact");
+		// cost of one full crack (65,536 seeds at the counted shelf count)
+		double ms = ctx.computeOnClient(mc -> {
+			var item = new net.minecraft.world.item.ItemStack(
+				net.minecraft.world.item.Items.DIAMOND_SWORD);
+			var o = new com.baseline.client.enchant.EnchantCrack.Offers(0x1234,
+				item, new int[]{5, 12, 30}, new int[]{-1, -1, -1},
+				new int[]{-1, -1, -1});
+			var ra = mc.level.registryAccess();
+			com.baseline.client.enchant.EnchantCrack.crack(o, ra, 15);
+			long t0 = System.nanoTime();
+			for(int i = 0; i < 5; i++)
+				com.baseline.client.enchant.EnchantCrack.crack(o, ra, 15);
+			return (System.nanoTime() - t0) / 5e6;
+		});
+		pass("EnchantCracker: one crack takes under 20 ms", ms < 20,
+			String.format(java.util.Locale.ROOT, "%.2f ms", ms));
 		module(EnchantCracker.class, m -> m.setEnabled(false));
 		ctx.setScreen(() -> null);
 		cmd("clear @a");

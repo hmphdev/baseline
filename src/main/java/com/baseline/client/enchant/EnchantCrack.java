@@ -25,8 +25,8 @@ import net.minecraft.world.item.enchantment.EnchantmentInstance;
  * seed. The server sends the client the low 16 bits of it (a data slot,
  * which travels as a short; vanilla uses it for the decorative glyphs), plus
  * the three costs and the clue (one enchantment and level) of each offer.
- * That leaves 65,536 candidates for the high bits, times 16 bookshelf
- * counts. Each is replayed with vanilla's own cost and enchantment
+ * That leaves 65,536 candidates for the high bits (the bookshelves are
+ * counted on the client, like vanilla does). Each is replayed with vanilla's own cost and enchantment
  * selection code, exactly as EnchantmentMenu.slotsChanged does; usually a
  * single seed reproduces all of it.
  *
@@ -53,19 +53,16 @@ public final class EnchantCrack
 	public record Candidate(int seed, int bookshelves)
 	{}
 	
-	/** Every seed and bookshelf count matching the offers. */
-	public static List<Candidate> crack(Offers o, RegistryAccess registries)
-	{
-		return crack(o, registries, -1);
-	}
-	
 	/**
-	 * Every seed matching the offers; {@code knownShelves} 0-15 limits the
-	 * search to that bookshelf count, -1 tries them all.
+	 * Every seed matching the offers at the table's bookshelf count (0-15,
+	 * counted on the client exactly like vanilla). The count is never
+	 * guessed: a seed is only reported for the shelves really there.
 	 */
 	public static List<Candidate> crack(Offers o, RegistryAccess registries,
-		int knownShelves)
+		int shelves)
 	{
+		if(shelves < 0 || shelves > 15)
+			throw new IllegalArgumentException("bookshelves " + shelves);
 		List<Candidate> out = new ArrayList<>();
 		if(!o.any() || o.item().isEmpty())
 			return out;
@@ -78,26 +75,22 @@ public final class EnchantCrack
 			registries.lookupOrThrow(Registries.ENCHANTMENT).asHolderIdMap();
 		RandomSource random = RandomSource.create(0L);
 		int low = o.seedLow16() & 0xFFFF;
-		int from = knownShelves < 0 ? 0 : knownShelves;
-		int to = knownShelves < 0 ? 15 : knownShelves;
-		for(int shelves = from; shelves <= to; shelves++)
-			for(int high = 0; high < 0x10000; high++)
-			{
-				int seed = high << 16 | low;
-				if(costsMatch(random, seed, shelves, o)
-					&& cluesMatch(random, seed, o, table.get(), ids))
-					out.add(new Candidate(seed, shelves));
-			}
+		for(int high = 0; high < 0x10000; high++)
+		{
+			int seed = high << 16 | low;
+			if(costsMatch(random, seed, shelves, o)
+				&& cluesMatch(random, seed, o, table.get(), ids))
+				out.add(new Candidate(seed, shelves));
+		}
 		return out;
 	}
 	
 	/**
-	 * The candidate seeds that also explain these offers (a different item
-	 * on the same seed narrows the set down). Each seed is re-matched over
-	 * every bookshelf count, or only {@code knownShelves} if given.
+	 * The candidate seeds that also explain these offers at this bookshelf
+	 * count (a different item on the same seed narrows the set down).
 	 */
 	public static List<Candidate> filter(List<Candidate> candidates, Offers o,
-		RegistryAccess registries, int knownShelves)
+		RegistryAccess registries, int shelves)
 	{
 		List<Candidate> out = new ArrayList<>();
 		Optional<HolderSet.Named<Enchantment>> table = registries
@@ -113,17 +106,9 @@ public final class EnchantCrack
 		{
 			if(!seen.add(c.seed()) || (c.seed() & 0xFFFF) != o.seedLow16())
 				continue;
-			for(int shelves = 0; shelves <= 15; shelves++)
-			{
-				if(knownShelves >= 0 && shelves != knownShelves)
-					continue;
-				if(costsMatch(random, c.seed(), shelves, o)
-					&& cluesMatch(random, c.seed(), o, table.get(), ids))
-				{
-					out.add(new Candidate(c.seed(), shelves));
-					break;
-				}
-			}
+			if(costsMatch(random, c.seed(), shelves, o)
+				&& cluesMatch(random, c.seed(), o, table.get(), ids))
+				out.add(new Candidate(c.seed(), shelves));
 		}
 		return out;
 	}

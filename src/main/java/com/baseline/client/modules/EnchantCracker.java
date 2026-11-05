@@ -101,11 +101,8 @@ public final class EnchantCracker extends Module
 			tablePos = null;
 			return;
 		}
-		if(tablePos == null
-			&& mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult bh
-			&& mc.level.getBlockState(bh.getBlockPos()).getBlock()
-				instanceof net.minecraft.world.level.block.EnchantingTableBlock)
-			tablePos = bh.getBlockPos();
+		if(tablePos == null)
+			tablePos = findTable();
 		EnchantmentMenu menu = es.getMenu();
 		EnchantCrack.Offers o = new EnchantCrack.Offers(
 			menu.getEnchantmentSeed() & 0xFFFF, menu.getSlot(0).getItem().copy(),
@@ -128,6 +125,13 @@ public final class EnchantCracker extends Module
 		}
 		var registries = mc.level.registryAccess();
 		int shelves = countShelves();
+		if(shelves < 0)
+		{
+			// never guess the shelf count: a wrong one can still "fit"
+			state.set(new State("Can't see the table", o, null, 0, 0,
+				List.of()));
+			return;
+		}
 		List<EnchantCrack.Candidate> before = candidates;
 		state.set(new State("Cracking...", o, null, 0, 0, List.of()));
 		WORKER.execute(() -> {
@@ -138,8 +142,6 @@ public final class EnchantCracker extends Module
 				found = EnchantCrack.filter(before, o, registries, shelves);
 			if(found == null || found.isEmpty())
 				found = EnchantCrack.crack(o, registries, shelves);
-			if(found.isEmpty() && shelves >= 0)
-				found = EnchantCrack.crack(o, registries, -1);
 			if(!key.equals(crackedKey))
 				return; // the table changed meanwhile
 			publish(o, found, registries);
@@ -184,7 +186,43 @@ public final class EnchantCracker extends Module
 			c.bookshelves(), found.size(), results));
 	}
 	
-	/** Bookshelves around the table, counted like vanilla (-1: unknown). */
+	/**
+	 * The table this menu belongs to: the one under the crosshair, else the
+	 * nearest within reach (menus only open in reach).
+	 */
+	private net.minecraft.core.BlockPos findTable()
+	{
+		if(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult bh
+			&& isTable(bh.getBlockPos()))
+			return bh.getBlockPos();
+		net.minecraft.core.BlockPos eye = mc.player.blockPosition().above();
+		net.minecraft.core.BlockPos best = null;
+		double bestD = Double.MAX_VALUE;
+		for(net.minecraft.core.BlockPos p : net.minecraft.core.BlockPos
+			.betweenClosed(eye.offset(-6, -6, -6), eye.offset(6, 6, 6)))
+			if(isTable(p))
+			{
+				double d = p.distToCenterSqr(mc.player.getEyePosition());
+				if(d < bestD)
+				{
+					bestD = d;
+					best = p.immutable();
+				}
+			}
+		return best;
+	}
+	
+	private boolean isTable(net.minecraft.core.BlockPos p)
+	{
+		return mc.level.getBlockState(p).getBlock()
+			instanceof net.minecraft.world.level.block.EnchantingTableBlock;
+	}
+	
+	/**
+	 * Bookshelves around the table, with vanilla's own check (a power
+	 * provider in the 5x2x5 ring, the block between it and the table a
+	 * power transmitter). -1 if the table isn't known.
+	 */
 	private int countShelves()
 	{
 		if(tablePos == null || mc.level == null)

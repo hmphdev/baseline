@@ -759,15 +759,27 @@ public final class OreSim
 	
 	/** Lowest and highest Y of the big copper and iron veins (vanilla). */
 	private static final int VEIN_MIN_Y = -64, VEIN_HEIGHT = 128;
-	private static long stateSeed;
-	private static RandomState state;
+	/** A RandomState and the seed it was made for, published together. */
+	private record Seeded(long seed, RandomState state)
+	{}
+	
+	/**
+	 * Only the vein worker thread (XRay's single background thread) uses
+	 * this; the main thread's ore simulation never touches a RandomState.
+	 * Each job reads the pair once, so a seed change mid-job can't mix two
+	 * seeds. (RandomState is built for concurrent use anyway: vanilla
+	 * shares one across all its worldgen threads, its caches are
+	 * concurrent maps.)
+	 */
+	private static volatile Seeded seeded;
 	
 	/**
 	 * The big copper and iron veins of chunk (cx, cz): vanilla's own terrain
 	 * pass (noise, aquifers, veins) run on a scratch chunk, nothing else.
 	 * Veins are part of the terrain itself, decided per block from the seed,
-	 * so this is exact apart from blocks dug out later. Slow (tens of ms),
-	 * so call it off the main thread; never touches the client world.
+	 * so this is exact apart from blocks dug out later. Slow (tens of ms):
+	 * call it from one background thread only; never touches the client
+	 * world.
 	 */
 	public static ChunkOres veins(long seed, int cx, int cz,
 		RegistryAccess registries)
@@ -775,16 +787,11 @@ public final class OreSim
 		if(!ready())
 			return null;
 		Dim d = data.join().get(Level.OVERWORLD);
-		RandomState rs;
-		synchronized(OreSim.class)
-		{
-			if(state == null || stateSeed != seed)
-			{
-				state = OreCompat.randomState(d.settings, lookup, seed);
-				stateSeed = seed;
-			}
-			rs = state;
-		}
+		Seeded cur = seeded;
+		if(cur == null || cur.seed() != seed)
+			seeded = cur = new Seeded(seed,
+				OreCompat.randomState(d.settings, lookup, seed));
+		RandomState rs = cur.state();
 		ProtoChunk chunk = new ProtoChunk(new ChunkPos(cx, cz),
 			UpgradeData.EMPTY, LevelHeightAccessor.create(VEIN_MIN_Y,
 				VEIN_HEIGHT),
