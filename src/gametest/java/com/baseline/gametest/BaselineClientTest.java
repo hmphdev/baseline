@@ -77,7 +77,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.runOnClient(mc -> {
 			mc.options.renderDistance().set(2);
 			mc.options.simulationDistance().set(5);
-			mc.options.framerateLimit().set(30);
+			// software rendering: fewer frames leave CPU for the game (and for
+			// other versions testing in parallel); ticks are unaffected
+			mc.options.framerateLimit().set(Integer.parseInt(
+				System.getenv().getOrDefault("BASELINE_FPS", "30")));
 			mc.options.menuBackgroundBlurriness().set(0);
 		});
 		String remote = System.getenv("BASELINE_SERVER");
@@ -95,6 +98,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			{
 				log("==== SUMMARY ====");
 				results.forEach(BaselineClientTest::log);
+				writeResults();
 			}
 			if(results.stream().anyMatch(r -> r.startsWith("FAIL")))
 				throw new AssertionError("Some Baseline checks failed, see log");
@@ -179,6 +183,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testXRayWorld();
 			log("==== SUMMARY ====");
 			results.forEach(BaselineClientTest::log);
+			writeResults();
 		}
 		if(results.stream().anyMatch(r -> r.startsWith("FAIL")))
 			throw new AssertionError("Some Baseline checks failed, see log");
@@ -262,6 +267,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		{
 			log("==== SUMMARY ====");
 			results.forEach(BaselineClientTest::log);
+			writeResults();
 			ctx.runOnClient(mc -> mc.disconnectWithProgressScreen());
 			// the test framework requires ending on the title screen
 			ctx.waitFor(mc -> mc.level == null, 400);
@@ -2129,8 +2135,26 @@ public final class BaselineClientTest implements FabricClientGameTest
 				missY.merge(b, 1, Integer::sum);
 			}
 		missY.forEach((k, v) -> lines.add("missed " + k + ": " + v));
+		// the chunks with the most wrong ores (either way)
+		java.util.Map<Long, Integer> bad = new java.util.HashMap<>();
+		for(var e : real.entrySet())
+			if(!e.getValue().equals(predicted.get(e.getKey())))
+				bad.merge(key(BlockPos.of(e.getKey()).getX() >> 4,
+					BlockPos.of(e.getKey()).getZ() >> 4), 1, Integer::sum);
+		for(var e : predicted.entrySet())
+		{
+			BlockPos p = BlockPos.of(e.getKey());
+			if(judged.stream().anyMatch(c -> c[0] == p.getX() >> 4
+				&& c[1] == p.getZ() >> 4)
+				&& !e.getValue().equals(real.get(e.getKey())))
+				bad.merge(key(p.getX() >> 4, p.getZ() >> 4), 1, Integer::sum);
+		}
+		List<int[]> worst = bad.entrySet().stream()
+			.sorted((a, b) -> b.getValue() - a.getValue()).limit(2)
+			.map(e -> new int[]{(int)(e.getKey() >> 32), (int)(long)e.getKey()})
+			.toList();
 		if(System.getenv("BASELINE_XRAY_DEBUG") != null)
-			for(int[] c : new int[][]{{-3, 10}, {1, 12}})
+			for(int[] c : worst)
 				lines.add("blocks in " + c[0] + "," + c[1] + ": "
 					+ server.computeOnServer(sv -> {
 						var level = sv.overworld();
@@ -2150,7 +2174,12 @@ public final class BaselineClientTest implements FabricClientGameTest
 										continue;
 									h.merge(n, 1, Integer::sum);
 								}
-						return h.toString();
+						java.util.Set<String> biomes = new java.util.TreeSet<>();
+						for(int y = -60; y < 100; y += 16)
+							level.getBiome(m.set((c[0] << 4) + 8, y,
+								(c[1] << 4) + 8)).unwrapKey().ifPresent(
+									k -> biomes.add(k.toString().replaceAll(".* / minecraft:|]", "")));
+						return h + " biomes " + biomes;
 					}));
 		for(String k : counts.keySet())
 			lines.add(new XRayScore(counts, List.of()).summary(k));
@@ -2583,6 +2612,20 @@ public final class BaselineClientTest implements FabricClientGameTest
 		throw new AssertionError("No choice " + name + " in " + m.name());
 	}
 
+	/** Writes the results next to the game, for the parallel suite. */
+	private void writeResults()
+	{
+		try
+		{
+			java.nio.file.Path p = ctx.computeOnClient(mc ->
+				mc.gameDirectory.toPath().resolve("baseline-results.txt"));
+			java.nio.file.Files.write(p, results);
+		}catch(java.io.IOException | RuntimeException e)
+		{
+			log("could not write results: " + e);
+		}
+	}
+	
 	private void pass(String name, boolean ok, String detail)
 	{
 		String line = (ok ? "PASS  " : "FAIL  ") + name + "  -- " + detail;

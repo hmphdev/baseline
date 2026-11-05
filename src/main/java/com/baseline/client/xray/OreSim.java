@@ -656,12 +656,33 @@ public final class OreSim
 			if(OreKind.isOre(st))
 				return d.nether ? NETHERRACK
 					: OreKind.deepslate(st) ? DEEPSLATE : STONE;
+			// cave decoration that comes after the ores and replaces stone
+			// (lush caves, dripstone caves, the deep dark): it was stone
+			// when the ores went in
+			if(laterStone(st, x, y, z))
+				return y < 0 ? DEEPSLATE : STONE;
 			// Paper's fake-ore mode also scatters these through hidden stone;
 			// it only fakes blocks closed in by opaque blocks on all sides
 			if(PAPER_FAKES.contains(st.getBlock()) && !exposed(x, y, z))
 				return d.nether ? NETHERRACK : y < 0 ? DEEPSLATE : STONE;
 			return st;
 		}
+		
+		private boolean laterStone(BlockState st, int x, int y, int z)
+		{
+			if(d.nether)
+				return false;
+			var b = st.getBlock();
+			if(b == Blocks.MOSS_BLOCK || b == Blocks.DRIPSTONE_BLOCK
+				|| b == Blocks.SCULK)
+				return true;
+			// clay pools in lush caves (river clay replaces dirt instead)
+			return b == Blocks.CLAY && level.getBiome(probe2.set(x, y, z))
+				.is(net.minecraft.world.level.biome.Biomes.LUSH_CAVES);
+		}
+		
+		private final BlockPos.MutableBlockPos probe2 =
+			new BlockPos.MutableBlockPos();
 		
 		/** Next to air, water or anything else see-through. */
 		private boolean exposed(int x, int y, int z)

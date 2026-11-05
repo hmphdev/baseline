@@ -69,6 +69,9 @@ subprojects {
 					programArgs '--width', '854', '--height', '480'
 					// tests change server-side entities directly
 					vmArgs '-Dfabric.client.gametest.disableNetworkSynchronizer=true'
+					// a fixed heap, so several versions can test side by side
+					// without the JVM sizing itself to a quarter of the RAM
+					vmArgs "-Xmx${rootProject.findProperty('testHeap') ?: '1536m'}"
 				}
 			}
 		}

@@ -149,7 +149,20 @@ automatically.
 ### In-game tests
 
 `src/gametest` boots the real client with an integrated server and checks
-the modules end to end:
+the modules end to end. Run every version at once with:
+
+```bash
+./scripts/test-all.sh
+```
+
+It starts one game per version side by side (about 5 minutes for all four,
+against about 12.5 one after another) and prints each version's results.
+The tests wait in game ticks, so a single version is as fast as it gets;
+side by side, the games share the CPU, which is why the script caps the
+test framerate at 5 (`BASELINE_FPS`) and each game's heap at 1536 MB
+(`-PtestHeap=`). `JOBS=2` runs two at a time on machines with less than
+~12 GB free; `VERSIONS="26.3"` and `BASELINE_ONLY=xray|enchant|web|...`
+narrow it down.
 
 - TBot alone, and jump-crit timing.
 - AttributeSwap: Simple swap (sword damage, stick takes the wear), Smart
