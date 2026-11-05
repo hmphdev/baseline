@@ -68,6 +68,12 @@ public final class ClickGui extends UiScreen
 		}
 	}
 	
+	/** Opens a module's settings the next time the GUI is shown. */
+	public static void expand(Module module)
+	{
+		EXPANDED.add(module);
+	}
+	
 	@Override
 	public boolean isPauseScreen()
 	{

@@ -1,6 +1,7 @@
 package com.baseline.client.combat;
 
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.tags.TagKey;
@@ -12,6 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.enchantment.Enchantment;
 
 /**
@@ -93,6 +95,27 @@ public final class HitValue
 	
 	private HitValue()
 	{}
+	
+	/**
+	 * @param ownAttributes true when the item will be held long enough for
+	 *                      the server to apply its own attributes (a swap made
+	 *                      while aiming), so its base damage counts too
+	 */
+	public static double of(ItemStack stack, Situation s, Weights w,
+		boolean ownAttributes)
+	{
+		double v = ownAttributes ? baseDamage(stack) - s.heldDamage() : 0;
+		return v + of(stack, s, w);
+	}
+	
+	/** Player attack damage while holding {@code stack} (fist = 1). */
+	public static double baseDamage(ItemStack stack)
+	{
+		return stack
+			.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS,
+				ItemAttributeModifiers.EMPTY)
+			.compute(Attributes.ATTACK_DAMAGE, 1.0, EquipmentSlot.MAINHAND);
+	}
 	
 	public static double of(ItemStack stack, Situation s, Weights w)
 	{

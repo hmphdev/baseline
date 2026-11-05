@@ -114,9 +114,11 @@ public final class AttributeSwap extends Module implements AttackAssist
 			+ " target and situation.",
 		Mode.SMART));
 	private final Choice<Trigger> trigger = add(new Choice<>("Trigger",
-		"On hit: swap in the attack tick. While aiming: pre-select the item"
-			+ " while a target is in the crosshair (TBot). Both: either.",
-		Trigger.BOTH)).visibleWhen(() -> mode.is(Mode.SMART));
+		"On hit: swap in the attack tick only (keeps your weapon's"
+			+ " attributes). While aiming: pre-select the item while a target"
+			+ " is in the crosshair, so it is fully synced but hits with its"
+			+ " own attributes. Both: either.",
+		Trigger.HIT)).visibleWhen(() -> mode.is(Mode.SMART));
 	private final Slider slot = add(new Slider("Slot",
 		"Hotbar slot to swap to in Simple mode.", 2, 1, 9, 1))
 		.visibleWhen(() -> mode.is(Mode.SIMPLE));
@@ -321,10 +323,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 			return;
 		}
 
-		// swapping resets the attack charge: only do it right after a swing
-		// or with a full charge, never in the middle of charging
+		// swapping resets the attack charge: only do it right after a swing,
+		// when there is little charge to lose
 		float charge = mc.player.getAttackStrengthScale(0);
-		if(charge > AIM_FRESH_CHARGE && charge < 1)
+		if(charge > AIM_FRESH_CHARGE)
 		{
 			aimCandidate = -1;
 			return;
@@ -444,11 +446,11 @@ public final class AttributeSwap extends Module implements AttackAssist
 				return spear;
 		}
 
-		return bestScored(target, dist);
+		return bestScored(target, dist, phase == Phase.AIM);
 	}
 
 	/** Highest-value hotbar item that can still reach the target. */
-	private int bestScored(Entity target, double dist)
+	private int bestScored(Entity target, double dist, boolean own)
 	{
 		LocalPlayer p = mc.player;
 		HitValue.Situation s = HitValue.Situation.of(p, target);
@@ -458,7 +460,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 
 		ItemStack heldStack = p.getMainHandItem();
 		double best = restrict && Weapons.kind(heldStack) != preferred
-			? Double.NEGATIVE_INFINITY : HitValue.of(heldStack, s, w);
+			? Double.NEGATIVE_INFINITY : HitValue.of(heldStack, s, w, own);
 		int bestSlot = -1;
 
 		Inventory inv = p.getInventory();
@@ -477,7 +479,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 				continue;
 			if(Weapons.reachWith(p, stack) + 0.05 < dist)
 				continue;
-			double v = HitValue.of(stack, s, w);
+			double v = HitValue.of(stack, s, w, own);
 			// a margin keeps near-ties from flipping slots back and forth
 			if(v > best + 0.05)
 			{
@@ -546,7 +548,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 			|| !(target instanceof LivingEntity living))
 			return false;
 		if(shields.wouldBlock(target, mc.player))
-			return ShieldWatch.heldTicks(living) >= shieldHold.intValue();
+			return shields.heldTicks(living) >= shieldHold.intValue();
 		// the blocking flag lags and flickers: trust a very recent sighting
 		return phase == Phase.HIT && !shields.isKnockedOut(target)
 			&& shields.ticksSinceUp(target) <= FLICKER_TICKS;

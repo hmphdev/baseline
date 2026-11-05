@@ -35,10 +35,18 @@ automatically.
 `src/gametest` boots the real client with an integrated server and checks
 the modules end to end:
 
-- TBot hits a target.
-- An AttributeSwap hit keeps sword damage while the stick takes the
-  durability hit.
-- It takes screenshots of the GUI and HUD.
+- TBot alone, and jump-crit timing.
+- AttributeSwap: Simple swap (sword damage, stick takes the wear), Smart
+  enchant pick (Sharpness), mace dive smash, shield hold, shield breaker
+  (axe in, knock-out seen, sword resumes) and stun slam (axe, then mace).
+- Screenshots of the GUI and HUD.
+
+Vanilla only lets axes disable *player* shields, so the shield tests
+emulate the knock-out on the shield-holding husk (server stops its block
+and plays the break sound). Everything on the client side is real.
+
+AttributeSwap's Trigger defaults to **On hit**. "While aiming" swaps early,
+so the next hit uses the swapped item's own attributes and the charge resets.
 
 ```bash
 xvfb-run -a ./gradlew :1.21.11:runClientGameTest   # headless

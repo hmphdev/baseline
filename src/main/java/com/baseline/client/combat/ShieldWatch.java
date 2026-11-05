@@ -32,6 +32,7 @@ public final class ShieldWatch
 	
 	private final Minecraft mc = Minecraft.getInstance();
 	private final Map<Integer, Long> lastSeenUp = new HashMap<>();
+	private final Map<Integer, Long> raisedSince = new HashMap<>();
 	private final Map<Integer, Long> knockedOutUntil = new HashMap<>();
 	private long now;
 	
@@ -51,15 +52,27 @@ public final class ShieldWatch
 	{
 		if(e.isBlocking())
 			return true;
-		return e.isUsingItem() && Weapons.canBlock(e.getUseItem());
+		if(!e.isUsingItem())
+			return false;
+		// for other entities the client may not know the used stack yet,
+		// only the hand: look at what is in that hand instead
+		return Weapons.canBlock(e.getUseItem())
+			|| Weapons.canBlock(e.getItemInHand(e.getUsedItemHand()));
 	}
 	
-	/** Ticks the current block has been held; -1 when not blocking. */
-	public static int heldTicks(LivingEntity e)
+	/**
+	 * Ticks the current block has been held; -1 when not blocking. Uses our
+	 * own observation as well, because the client's use counter for other
+	 * entities can lag or reset when their data is re-synced.
+	 */
+	public int heldTicks(LivingEntity e)
 	{
-		if(e.isUsingItem() && Weapons.canBlock(e.getUseItem()))
-			return e.getTicksUsingItem();
-		return e.isBlocking() ? Integer.MAX_VALUE : -1;
+		if(!isRaised(e))
+			return -1;
+		long ours = raisedSince.containsKey(e.getId())
+			? now - raisedSince.get(e.getId()) : 0;
+		return (int)Math.min(Integer.MAX_VALUE,
+			Math.max(ours, e.getTicksUsingItem()));
 	}
 	
 	public boolean isKnockedOut(Entity e)
@@ -115,18 +128,26 @@ public final class ShieldWatch
 		{
 			lastSeenUp.clear();
 			knockedOutUntil.clear();
+			raisedSince.clear();
 			return;
 		}
 		for(Entity e : mc.level.entitiesForRendering())
 			if(e instanceof LivingEntity living
 				&& e.distanceTo(mc.player) <= TRACK_RANGE && isRaised(living))
+			{
 				lastSeenUp.put(e.getId(), now);
+				raisedSince.putIfAbsent(e.getId(), now);
+			}
+		// a lowered shield restarts the count, so taps never add up
+		raisedSince.keySet().removeIf(id -> lastSeenUp.get(id) == null
+			|| lastSeenUp.get(id) < now);
 	}
 	
 	private void onSound(ClientboundSoundPacket packet)
 	{
 		if(mc.level == null
-			|| packet.getSound().value() != SoundEvents.SHIELD_BREAK.value())
+			|| !packet.getSound().value().location()
+				.equals(SoundEvents.SHIELD_BREAK.value().location()))
 			return;
 		
 		Vec3 at = new Vec3(packet.getX(), packet.getY(), packet.getZ());

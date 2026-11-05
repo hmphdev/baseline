@@ -62,7 +62,11 @@ subprojects {
 			}
 			configureEach {
 				if(name.toLowerCase().contains('gametest'))
+				{
 					programArgs '--width', '854', '--height', '480'
+					// tests change server-side entities directly
+					vmArgs '-Dfabric.client.gametest.disableNetworkSynchronizer=true'
+				}
 			}
 		}
 	}
