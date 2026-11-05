@@ -107,3 +107,16 @@ subprojects {
 		}
 	}
 }
+
+// The logo ships next to the jars in build/libs.
+tasks.register('copyLogo', Copy) {
+	from('branding/png') {
+		include 'icon-client-512.png', 'wordmark-transparent-1600.png'
+		rename 'icon-client-512.png', 'baseline-logo.png'
+		rename 'wordmark-transparent-1600.png', 'baseline-wordmark.png'
+	}
+	into layout.buildDirectory.dir('libs')
+}
+subprojects {
+	tasks.matching { it.name == 'build' }.configureEach { finalizedBy rootProject.tasks.named('copyLogo') }
+}
