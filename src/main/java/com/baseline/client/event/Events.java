@@ -48,6 +48,11 @@ public final class Events
 	 * The server set our own velocity (knockback). Fired on the client
 	 * thread after it was applied, before this tick's input and movement.
 	 */
+	/** Right-click on a block, before vanilla handles it (any source). */
+	public record UseItemOn(net.minecraft.world.InteractionHand hand,
+		net.minecraft.world.phys.BlockHitResult hit)
+	{}
+
 	public record Knockback(Vec3 motion)
 	{}
 }

@@ -11,6 +11,8 @@ import com.baseline.client.modules.AttributeSwap;
 import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
+import com.baseline.client.modules.HudModule;
+import com.baseline.client.modules.AntiWeb;
 import com.baseline.client.setting.Choice;
 import com.baseline.client.setting.Setting;
 
@@ -90,6 +92,12 @@ public final class BaselineClientTest implements FabricClientGameTest
 			if("web".equals(System.getenv("BASELINE_ONLY")))
 			{
 				testWebAura();
+				testAntiWeb();
+				return;
+			}
+			if("gui".equals(System.getenv("BASELINE_ONLY")))
+			{
+				screenshots();
 				return;
 			}
 			if("combo".equals(System.getenv("BASELINE_ONLY")))
@@ -111,6 +119,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testCombo(false);
 			testJumpReset();
 			testWebAura();
+			testAntiWeb();
 			testAimHoldsBetterWeapon();
 			testAimShield();
 			testDive("While aiming: mace dive", "AIM", false);
@@ -621,6 +630,91 @@ public final class BaselineClientTest implements FabricClientGameTest
 			"idle " + idle + " hit " + pinned);
 	}
 
+	/** Outcome of one AntiWeb scenario. */
+	private record Unwebbed(boolean broken, int toolSlot, int finalSlot,
+		boolean keyStuck, int ticks)
+	{}
+
+	/**
+	 * A web in the player's head cell. With {@code own} the player places it
+	 * (a real right-click on a block in front of them), otherwise the server
+	 * puts it there, like an opponent's web.
+	 */
+	private Unwebbed antiWeb(boolean own, boolean skipOwn)
+	{
+		if(own)
+			arena("cobweb", "diamond_sword", "stick");
+		else
+			arena("stick", "diamond_sword", "cobweb");
+		cmd("fill -3 -60 -3 3 -57 8 air");
+		cmd("setblock 0 -59 1 stone");
+		cmd("tp @a 0.5 -60 0.5 0 0");
+		ctx.waitTicks(5);
+		if(own)
+		{
+			ctx.runOnClient(mc -> {
+				var r = mc.gameMode.useItemOn(mc.player,
+					InteractionHand.MAIN_HAND, (BlockHitResult)mc.hitResult);
+				if(r.consumesAction())
+					Compat.swingUse();
+			});
+		}else
+			cmd("setblock 0 -59 0 cobweb");
+		ctx.waitTicks(3);
+		BlockPos head = new BlockPos(0, -59, 0);
+		boolean placed = server.computeOnServer(s -> s.getPlayerList()
+			.getPlayers().get(0).level().getBlockState(head).is(Blocks.COBWEB));
+		if(!placed)
+			return new Unwebbed(false, -2, -2, false, -1);
+
+		boolean wasGrabbed = ctx.computeOnClient(mc ->
+			mc.mouseHandler.isMouseGrabbed());
+		ctx.runOnClient(mc -> {
+			if(!wasGrabbed)
+				mc.mouseHandler.grabMouse();
+			AntiWeb a = Baseline.modules().get(AntiWeb.class);
+			set(a, "Skip own webs", skipOwn);
+			a.setEnabled(true);
+		});
+		int tool = -1, ticks = -1;
+		for(int i = 0; i < 40 && ticks < 0; i++)
+		{
+			ctx.waitTick();
+			tool = Math.max(tool, selected());
+			boolean gone = server.computeOnServer(s -> s.getPlayerList()
+				.getPlayers().get(0).level().getBlockState(head).isAir());
+			if(gone)
+				ticks = i + 1;
+		}
+		ctx.waitTicks(8);
+		int finalSlot = selected();
+		boolean stuck = ctx.computeOnClient(mc -> mc.options.keyAttack.isDown());
+		ctx.runOnClient(mc -> {
+			Baseline.modules().get(AntiWeb.class).setEnabled(false);
+			if(!wasGrabbed)
+				mc.mouseHandler.releaseMouse();
+		});
+		// the stone (and any leftover web) would block later tests' crosshair
+		cmd("fill -3 -60 -3 3 -57 8 air");
+		return new Unwebbed(ticks > 0, tool, finalSlot, stuck, ticks);
+	}
+
+	private void testAntiWeb()
+	{
+		Unwebbed enemy = antiWeb(false, true);
+		pass("AntiWeb: breaks a head web with the sword, then swaps back",
+			enemy.broken() && enemy.toolSlot() == 1 && enemy.finalSlot() == 0
+				&& !enemy.keyStuck(),
+			enemy.toString());
+
+		Unwebbed own = antiWeb(true, true);
+		Unwebbed ownOff = antiWeb(true, false);
+		pass("AntiWeb: leaves your own web alone (web bubble)",
+			!own.broken() && own.finalSlot() == 0 && !own.keyStuck()
+				&& ownOff.broken(),
+			"skip " + own + " no-skip " + ownOff);
+	}
+
 	/** Outcome of one head-web scenario. */
 	private record HeadWeb(boolean webbed, boolean inHeadCell,
 		boolean beforeLanding, boolean recheck, int webs)
@@ -785,16 +879,22 @@ public final class BaselineClientTest implements FabricClientGameTest
 		arena("diamond_sword", "stick");
 		module(TBot.class, t -> t.setEnabled(true));
 		module(AttributeSwap.class, a -> a.setEnabled(true));
-		ctx.waitTicks(5);
+		module(JumpReset.class, a -> a.setEnabled(true));
+		module(WebAura.class, a -> a.setEnabled(true));
+		ctx.waitTicks(20);
 		ctx.takeScreenshot("baseline-hud");
-		ctx.runOnClient(mc -> ClickGui.expand(
-			Baseline.modules().get(AttributeSwap.class)));
+		ctx.runOnClient(mc -> {
+			ClickGui.expand(Baseline.modules().get(AttributeSwap.class));
+			ClickGui.expand(Baseline.modules().get(HudModule.class));
+		});
 		ctx.setScreen(() -> new ClickGui(Baseline.modules()));
-		ctx.waitTicks(5);
+		ctx.waitTicks(10);
 		ctx.takeScreenshot("baseline-clickgui");
 		ctx.setScreen(() -> null);
 		module(TBot.class, t -> t.setEnabled(false));
 		module(AttributeSwap.class, a -> a.setEnabled(false));
+		module(JumpReset.class, a -> a.setEnabled(false));
+		module(WebAura.class, a -> a.setEnabled(false));
 	}
 
 	// ------------------------------------------------------------ scenario

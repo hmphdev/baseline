@@ -4,8 +4,9 @@ Fabric client for Minecraft **1.21.11, 26.1.x, 26.2 and 26.3**. Every
 version is built from one codebase, and each version gets its own jar.
 
 Modules: **TBot** (trigger bot), **AttributeSwap** (same-tick item swap),
-**JumpReset** (jump on the knockback tick) and **WebAura** (cobweb where your
-crosshair already points), plus a click GUI and a HUD.
+**JumpReset** (jump on the knockback tick), **WebAura** (cobweb where your
+crosshair already points) and **AntiWeb** (breaks webs put on you), plus a
+click GUI and a HUD.
 
 WebAura never rotates you. It only clicks the exact block and face under your
 crosshair, from the hotbar (no inventory clicks), never in a tick with an
@@ -19,6 +20,13 @@ the wall beside their head (never through them, the click is still your
 real crosshair). For a target you just hit, WebAura follows the knockback
 with block collision to where they get pinned, so the web goes into that
 cell while they are still flying into it.
+
+AntiWeb breaks a web you are stuck in when your crosshair is on it. With
+your eyes inside a web (a head web) the crosshair is always on it, so no
+aiming is needed. It only holds the real attack key, so the mining is
+vanilla's own (speed, delay, swing, and 26.3's punch packet), after
+switching to the fastest hotbar tool. Webs you placed yourself, by hand or
+with WebAura, are never broken, so a web bubble stays up.
 
 JumpReset never moves the player itself. It taps the real jump key in the
 normal input step on the tick the knockback arrives, so vanilla does the jump
@@ -34,6 +42,7 @@ at that moment. It only jumps when that helps: sprinting and pushed backwards.
 | Show settings | right-click it |
 | Bind a key | expand the module, click **Bind**, press a key (Esc/Backspace clears) |
 | Sliders | click or drag; options cycle with left/right click |
+| Help | hover anything for a moment to see what it does |
 
 The config is saved to `.minecraft/config/baseline.json`. Keys are stored by
 name, so one config works on every supported version.
@@ -69,6 +78,9 @@ the modules end to end:
   when Movement-safe is off); head web: a husk hit into a wall, the player
   aims at the wall beside its head, and the web lands in the cell it gets
   pinned in before it lands (nothing is placed without the hit).
+- AntiWeb: an opponent's head web is broken with the sword and the slot
+  switches back; your own head web (a real right-click) is left alone, and
+  is broken once "Skip own webs" is off.
 - Screenshots of the GUI and HUD.
 
 Vanilla only lets axes disable *player* shields, so the shield tests

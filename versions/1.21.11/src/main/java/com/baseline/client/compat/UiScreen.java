@@ -22,7 +22,7 @@ public abstract class UiScreen extends Screen
 	public void renderBackground(GuiGraphics g, int mouseX, int mouseY,
 		float delta)
 	{
-		g.fill(0, 0, width, height, 0x66000000);
+		// the screen paints its own backdrop (no blur, same on every version)
 	}
 	
 	protected abstract void paint(Canvas canvas, int mouseX, int mouseY,

@@ -6,6 +6,7 @@ import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
+import com.baseline.client.modules.AntiWeb;
 
 /**
  * The single place where features are registered. To add a module: create a
@@ -23,6 +24,7 @@ final class Modules
 		m.register(new AttributeSwap());
 		m.register(new JumpReset());
 		m.register(new WebAura());
+		m.register(new AntiWeb());
 		
 		// Client
 		m.register(new HudModule());

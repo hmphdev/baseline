@@ -43,6 +43,7 @@ public final class Baseline implements ClientModInitializer
 
 		Keybinds keybinds = new Keybinds(modules, options);
 		com.baseline.client.combat.TickActions.install(events);
+		com.baseline.client.combat.PlacedWebs.install(events);
 		events.subscribe(Events.TickEnd.class, e -> {
 			keybinds.tick();
 			config.saveIfDirty();
