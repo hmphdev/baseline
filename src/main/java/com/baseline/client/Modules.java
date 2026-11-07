@@ -29,6 +29,8 @@ final class Modules
 		// Combat
 		m.register(new TBot());
 		m.register(new AttributeSwap());
+		m.register(new HitSelect());
+		m.register(new WTap());
 		m.register(new JumpReset());
 		m.register(new WebAura());
 		m.register(new AntiWeb());

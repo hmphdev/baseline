@@ -37,8 +37,32 @@ public final class Events
 	{}
 	
 	/** Fired when the attack key is processed (hit, miss or block). */
-	public record AttackKey(HitResult hit)
-	{}
+	public static final class AttackKey
+	{
+		private final HitResult hit;
+		private boolean cancelled;
+
+		public AttackKey(HitResult hit)
+		{
+			this.hit = hit;
+		}
+
+		public HitResult hit()
+		{
+			return hit;
+		}
+
+		/** Drops this click before it reaches the game. */
+		public void cancel()
+		{
+			cancelled = true;
+		}
+
+		public boolean cancelled()
+		{
+			return cancelled;
+		}
+	}
 	
 	/** Sound packet, delivered on the client thread. */
 	public record SoundHeard(ClientboundSoundPacket packet)

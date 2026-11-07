@@ -352,7 +352,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.waitTicks(5);
 		int before = ctx.computeOnClient(mc ->
 			Baseline.modules().get(TBot.class).attackCount());
+		// Measure wall time: the headless client can tick well below 20 TPS
+		// under CI load, so 100 ticks is not 5 seconds (the server logged
+		// "315 ticks behind" here), and the module clicks at a real rate.
+		long startedNanos = System.nanoTime();
 		ctx.waitTicks(100);
+		double seconds =
+			Math.max(0.001, (System.nanoTime() - startedNanos) / 1e9);
 		int clicks = ctx.computeOnClient(mc ->
 			Baseline.modules().get(TBot.class).attackCount()) - before;
 		module(TBot.class, t -> {
@@ -360,7 +366,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			choice(t, "Timing", "COOLDOWN");
 		});
 		defaults();
-		double cps = clicks / 5.0;
+		double cps = clicks / seconds;
 		pass("TBot speed: CPS mode clicks at the set rate", cps >= 8.4
 			&& cps <= 9.6, String.format(java.util.Locale.ROOT,
 				"%.1f CPS for 9 set", cps));
@@ -380,7 +386,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 			var f = new com.baseline.client.combat.TargetFilter();
 			for(net.minecraft.world.entity.Entity e
 				: mc.level.entitiesForRendering())
-				if(e instanceof net.minecraft.world.entity.animal.golem.IronGolem)
+				if(e instanceof net.minecraft.world.entity.animal.golem.IronGolem
+					&& e.isAlive() && !e.isRemoved())
 					return f.rejection(e);
 			return "no golem";
 		});

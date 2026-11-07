@@ -23,11 +23,14 @@ abstract class MinecraftMixin
 		Baseline.events().post(Events.InputPhase.INSTANCE);
 	}
 	
-	@Inject(method = "startAttack", at = @At("HEAD"))
+	@Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
 	private void baseline$attackKey(CallbackInfoReturnable<Boolean> cir)
 	{
 		Minecraft mc = (Minecraft)(Object)this;
-		Baseline.events().post(new Events.AttackKey(mc.hitResult));
+		Events.AttackKey event = Baseline.events().post(
+			new Events.AttackKey(mc.hitResult));
+		if(event.cancelled())
+			cir.setReturnValue(false);
 	}
 
 	/** ESP glow: the vanilla outline, visible through walls. */
