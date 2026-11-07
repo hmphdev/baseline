@@ -1,0 +1,111 @@
+name: Live server
+
+# Manual only: hosts a Paper server (optionally with GrimAC) for a while and
+# exposes it through a public tunnel, because Actions runners have no inbound
+# ports. Join the address printed in the job summary. The job dies when the
+# time runs out (max ~5.5 hours, a runner's hard limit is 6).
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long to keep it up (max 330)
+        default: '180'
+      player:
+        description: Player name to op and whitelist
+        default: hilol
+      grim:
+        description: Install GrimAC 2.3.74
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-server
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Host Paper
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Start Paper
+        env:
+          PLAYER: ${{ inputs.player }}
+          GRIM: ${{ inputs.grim }}
+        run: |
+          mkdir -p server/plugins
+          curl -sSL -o server/paper.jar 'https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar'
+          if [ "$GRIM" = "true" ]; then
+            curl -sSL -o server/plugins/GrimAC.jar 'https://cdn.modrinth.com/data/LJNGWSvH/versions/baDrVvfo/grimac-bukkit-2.3.74.jar'
+          fi
+          printf 'eula=true\n' > server/eula.txt
+          cat > server/server.properties <<'EOF'
+          online-mode=false
+          enforce-secure-profile=false
+          white-list=true
+          max-players=10
+          view-distance=6
+          simulation-distance=6
+          spawn-protection=0
+          allow-flight=true
+          enable-rcon=true
+          rcon.port=25575
+          rcon.password=live
+          EOF
+          # offline-mode UUIDs so the op/whitelist entries match a cracked login
+          UUID=$(python3 -c "import hashlib,uuid;print(uuid.UUID(bytes=hashlib.md5(('OfflinePlayer:'+'$PLAYER').encode()).digest(),version=3))")
+          printf '[{"uuid":"%s","name":"%s","level":4,"bypassesPlayerLimit":true}]\n' "$UUID" "$PLAYER" > server/ops.json
+          printf '[{"uuid":"%s","name":"%s"}]\n' "$UUID" "$PLAYER" > server/whitelist.json
+          cd server
+          java -Xms1G -Xmx2G -jar paper.jar --nogui > paper.log 2>&1 &
+          echo $! > paper.pid
+          for i in $(seq 1 150); do
+            grep -q 'Done (' paper.log && break
+            sleep 2
+          done
+          grep -q 'Done (' paper.log || { tail -100 paper.log; exit 1; }
+      - name: Open the tunnel
+        run: |
+          curl -sSL 'https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz' | tar xz
+          ./bore local 25565 --to bore.pub > bore.log 2>&1 &
+          for i in $(seq 1 30); do
+            grep -q 'listening at' bore.log && break
+            sleep 1
+          done
+          ADDR=$(grep -o 'bore.pub:[0-9]*' bore.log | head -1)
+          if [ -z "$ADDR" ]; then cat bore.log; exit 1; fi
+          echo "JOIN_ADDR=$ADDR" >> "$GITHUB_ENV"
+          {
+            echo "### Join \`$ADDR\` as \`${{ inputs.player }}\` (op)"
+            echo ''
+            echo "Grim alerts are reported below and in the job log."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "server up at $ADDR"
+      - name: Keep it running
+        run: |
+          end=$(( $(date +%s) + ${{ inputs.minutes }} * 60 ))
+          seen=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            sleep 30
+            alerts=$(grep -aE 'failed.*\(x[0-9]+\)' server/logs/latest.log 2>/dev/null | tail -5)
+            if [ -n "$alerts" ]; then
+              echo "::warning::Grim alerts"
+              echo "$alerts"
+              echo "$alerts" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - name: Grim alerts
+        if: always()
+        run: |
+          echo '--- Grim alerts ---' >> "$GITHUB_STEP_SUMMARY"
+          grep -aE 'failed.*\(x[0-9]+\)' server/logs/latest.log 2>/dev/null | tail -50 >> "$GITHUB_STEP_SUMMARY" || echo none >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop the server
+        if: always()
+        run: kill "$(cat server/paper.pid 2>/dev/null)" 2>/dev/null || true
