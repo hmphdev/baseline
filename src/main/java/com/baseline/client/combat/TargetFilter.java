@@ -98,31 +98,44 @@ public final class TargetFilter
 			babies, teammates, botCheck);
 	}
 
-	public boolean allows(Entity e)
+	/**
+	 * Why this entity may not be attacked, or {@code null} if it may. The
+	 * reason is short so a module can show it on the HUD: "range", "tab
+	 * list", "team", ... make it obvious why nothing is happening instead
+	 * of leaving a filter to silently reject every player.
+	 */
+	public String rejection(Entity e)
 	{
 		Minecraft mc = Minecraft.getInstance();
-		if(e == mc.player || !e.isAlive() || e.isRemoved())
-			return false;
+		if(e == mc.player)
+			return "you";
+		if(!e.isAlive() || e.isRemoved())
+			return "dead";
 		if(e instanceof ArmorStand)
-			return armorStands.on();
+			return armorStands.on() ? null : "armor stand";
 		if(e instanceof EndCrystal)
-			return crystals.on();
+			return crystals.on() ? null : "crystal";
 		if(!(e instanceof LivingEntity living))
-			return false;
+			return "not living";
 
 		if(e.isInvisible() && !invisibles.on())
-			return false;
+			return "invisible";
 		if(living.isSleeping() && !sleeping.on())
-			return false;
+			return "sleeping";
 
 		if(e instanceof Player p)
-			return allowsPlayer(mc, p);
+			return playerRejection(mc, p);
 
 		if(e.hasCustomName() && !named.on())
-			return false;
+			return "named";
 		if(e instanceof AgeableMob a && a.isBaby() && !babies.on())
-			return false;
-		return categoryOf(e).on();
+			return "baby";
+		return categoryOf(e).on() ? null : "type";
+	}
+
+	public boolean allows(Entity e)
+	{
+		return rejection(e) == null;
 	}
 
 	private Toggle categoryOf(Entity e)
@@ -142,13 +155,17 @@ public final class TargetFilter
 		return otherMobs;
 	}
 
-	private boolean allowsPlayer(Minecraft mc, Player p)
+	private String playerRejection(Minecraft mc, Player p)
 	{
-		if(!players.on() || p.isSpectator() || p.isCreative())
-			return false;
+		if(!players.on())
+			return "players off";
+		if(p.isSpectator())
+			return "spectator";
+		if(p.isCreative())
+			return "creative";
 		if(!teammates.on() && mc.player != null && mc.player.isAlliedTo(p))
-			return false;
-		return !isBot(mc, p);
+			return "same team";
+		return isBot(mc, p) ? "tab list" : null;
 	}
 
 	public boolean isBot(Minecraft mc, Player p)
@@ -157,7 +174,14 @@ public final class TargetFilter
 			return false;
 		PlayerInfo info = mc.getConnection().getPlayerInfo(p.getUUID());
 		if(info == null)
-			return true;
+			// A server that syncs no player list (or hides it for the match)
+			// makes absence meaningless — a 1v1 could hide the opponent and
+			// the whole filter would then reject every real player. Only call
+			// it a bot when the list demonstrably works, i.e. other players
+			// we can see are in it.
+			return mc.level != null && mc.level.players().stream()
+				.anyMatch(o -> o != p
+					&& mc.getConnection().getPlayerInfo(o.getUUID()) != null);
 		if(botCheck.is(BotCheck.TAB_LIST))
 			return false;
 

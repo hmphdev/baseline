@@ -140,10 +140,14 @@ public final class TBot extends Module implements AutoAttacker
 		.visibleWhen(() -> timing.is(Timing.CPS));
 	private final Slider jitter = add(new Slider("Jitter",
 		"Randomizes hit timing on a bell curve. CPS: up to +- this much"
-			+ " around each click. Cooldown: up to this much extra after the"
-			+ " charge is full, in whole ticks (50 ms), so small values mostly"
-			+ " hit on the first full tick.",
+			+ " around each click. Cooldown: scheduled from the click, so the"
+			+ " vanilla cooldown usually swallows it and no tick is lost.",
 		40, 0, 300, 10).unit("ms"));
+	private final Toggle jitterAfterCharge = add(new Toggle("Jitter after charge",
+		"Apply the Jitter delay only once the attack is charged, in whole"
+			+ " ticks. That costs up to a tick per hit; off fires on the"
+			+ " first full tick and is faster.",
+		false)).visibleWhen(() -> !timing.is(Timing.CPS));
 
 	private final Slider reaction = add(new Slider("Reaction",
 		"Delay before the first hit on a new target, up to this long (bell"
@@ -154,7 +158,8 @@ public final class TBot extends Module implements AutoAttacker
 		0, 0, 15, 1).unit("%"));
 
 	private final Toggle critTiming = add(new Toggle("Crit timing",
-		"When jumping, hold the hit until you fall so it crits.", true));
+		"When jumping, hold the hit until you fall so it crits. A crit is"
+			+ " half again the damage, so the wait is usually worth it.", true));
 	private final Slider critChance = add(new Slider("Crit chance",
 		"Share of jumps that wait for the crit. The rest hit on the way up.",
 		85, 50, 95, 1).unit("%")).visibleWhen(critTiming::on);
@@ -170,7 +175,7 @@ public final class TBot extends Module implements AutoAttacker
 			+ " using and hit. Ignore: hit anyway.",
 		ItemUse.WAIT));
 	private final Slider afterUse = add(new Slider("After use",
-		"Ticks to wait after using an item.", 2, 0, 10, 1).unit("t"))
+		"Ticks to wait after using an item.", 0, 0, 10, 1).unit("t"))
 		.visibleWhen(() -> !itemUse.is(ItemUse.IGNORE));
 	private final Toggle pauseMining = add(new Toggle("Pause on mining",
 		"Hold hits while and shortly after breaking blocks.", true));
@@ -191,6 +196,12 @@ public final class TBot extends Module implements AutoAttacker
 	private static final int MINING_COOLDOWN_TICKS = 6;
 
 	private final Random random = new Random();
+
+	/** Why the crosshair entity can't be attacked, null when it can. */
+	private volatile String reason;
+	/** When the last attacks happened, for the HUD's live rate. */
+	private final long[] clickNanos = new long[16];
+	private int clickIndex;
 
 	private int targetId = -1;
 	private int lostTicks;
@@ -222,8 +233,28 @@ public final class TBot extends Module implements AutoAttacker
 	@Override
 	public String suffix()
 	{
-		return timing.is(Timing.CPS)
+		// why nothing is happening, when something is under the crosshair
+		String why = reason;
+		if(why != null)
+			return why;
+		String rate = timing.is(Timing.CPS)
 			? minCps.display() + "-" + maxCps.display() : charge.display();
+		// the clicks actually made, so "feels slow" can be checked against
+		// what the module is really doing (a sword's cooldown alone is 1.5/s)
+		double cps = clicksPerSecond();
+		return cps <= 0 ? rate : rate + " " + String.format(
+			java.util.Locale.ROOT, "%.1f/s", cps);
+	}
+
+	/** Attacks per second over the last few seconds, 0 until there are some. */
+	private double clicksPerSecond()
+	{
+		long now = System.nanoTime();
+		int n = 0;
+		for(long t : clickNanos)
+			if(t != 0 && now - t < 4_000_000_000L)
+				n++;
+		return n / 4.0;
 	}
 
 	@Override
@@ -325,6 +356,7 @@ public final class TBot extends Module implements AutoAttacker
 
 	private Entity crosshairTarget(LocalPlayer p)
 	{
+		reason = null;
 		if(!(mc.hitResult instanceof EntityHitResult hit))
 			return null;
 		Entity e = hit.getEntity();
@@ -334,12 +366,20 @@ public final class TBot extends Module implements AutoAttacker
 		double reach = Math.min(range.value(),
 			Weapons.reachWith(p, p.getMainHandItem()));
 		if(Reach.toHitbox(p, e) > reach)
+		{
+			reason = "range";
 			return null;
+		}
 
 		if(targets.is(Targets.ANYTHING))
-			return e instanceof Projectile || e.isSpectator()
-				|| !e.isPickable() ? null : e;
-		return filter.allows(e) ? e : null;
+		{
+			reason = e instanceof Projectile || e.isSpectator()
+				|| !e.isPickable() ? "not pickable" : null;
+			return reason == null ? e : null;
+		}
+		String why = filter.rejection(e);
+		reason = why;
+		return why == null ? e : null;
 	}
 
 	private List<AttackAssist> assists()
@@ -415,17 +455,20 @@ public final class TBot extends Module implements AutoAttacker
 
 	private boolean timerReady(LocalPlayer p)
 	{
-		long now = System.nanoTime();
 		if(timing.is(Timing.CPS))
-			return now >= nextClickNanos;
+			return System.nanoTime() >= nextClickNanos;
 
 		if(p.getAttackStrengthScale(0.5F) * 100 < charge.value())
 		{
 			readyTicks = -1;
 			return false;
 		}
-		// charged: the jitter on top, in whole ticks (hits only happen on a
-		// tick; a few ms of jitter used to cost a full tick every hit)
+		// default: the human offset was scheduled from the click, so the long
+		// vanilla cooldown swallows it and the hit lands on the first full tick
+		if(!jitterAfterCharge.on())
+			return System.nanoTime() >= nextClickNanos;
+		// opt-in: the same offset after the charge, rounded up to whole ticks
+		// (hits only happen on a tick, so a few ms cost one)
 		if(readyTicks < 0)
 			readyTicks = jitterTicks();
 		if(readyTicks > 0)
@@ -457,6 +500,14 @@ public final class TBot extends Module implements AutoAttacker
 				? nextClickNanos : now;
 			// never closer than one tick, never negative
 			nextClickNanos = base + Math.max(50_000_000L, interval + spread);
+		}else if(!jitterAfterCharge.on())
+		{
+			// schedule the human offset from this click, in real time: a
+			// 40 ms jitter is long gone by the time the cooldown fills, so
+			// the next hit loses no tick (a large jitter can still hesitate
+			// past it, by design)
+			nextClickNanos = System.nanoTime() + Math.max(0,
+				Gauss.humanizedOffsetNanos(random, jitter.intValue()));
 		}
 	}
 
@@ -577,6 +628,7 @@ public final class TBot extends Module implements AutoAttacker
 	private void attack(LocalPlayer p, Entity target)
 	{
 		attacks++;
+		clickNanos[clickIndex++ & 15] = System.nanoTime();
 		if(simulateClick.on())
 			((MinecraftInvoker)mc).baseline$startAttack();
 		else

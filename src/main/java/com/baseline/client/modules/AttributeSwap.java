@@ -663,6 +663,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 			return;
 		long now = shields.now();
 		stunTarget = target;
+		// Fixed 1-2 ticks: the axe hit, swap and mace swing go out in order
+		// on one connection, so the server sees the stun before the finisher
+		// without a round trip. Waiting on ping only pushes the finisher past
+		// the airborne smash window.
 		stunFireAt = now + (d.landsWithin(2) ? 1 : 2);
 		stunWindowEnd = now + stunWindow.intValue();
 	}

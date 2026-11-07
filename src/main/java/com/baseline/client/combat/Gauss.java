@@ -60,4 +60,22 @@ public final class Gauss
 	{
 		return max <= 0 ? 0 : (int)Math.round(delay(r, max));
 	}
+	
+	/**
+	 * A human click-timing offset in nanoseconds: a tight bell around zero,
+	 * with the odd longer pause and an even rarer early tap. Negative means
+	 * sooner. The tails are what keep the spread from looking uniform.
+	 */
+	public static long humanizedOffsetNanos(Random r, double maxMs)
+	{
+		if(maxMs <= 0)
+			return 0;
+		double ms = r.nextGaussian() * maxMs * 0.3;
+		double tail = r.nextDouble();
+		if(tail < 0.12)
+			ms += maxMs * (0.7 + 1.8 * r.nextDouble());
+		else if(tail > 0.95)
+			ms -= maxMs * (0.3 + 0.3 * r.nextDouble());
+		return (long)(Math.max(ms, -0.35 * maxMs) * 1_000_000L);
+	}
 }

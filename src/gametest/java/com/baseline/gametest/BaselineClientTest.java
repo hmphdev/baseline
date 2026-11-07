@@ -155,6 +155,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			}
 			testTBotAlone();
 			testTBotSpeed();
+			testTargetFilter();
 			testSimpleSwap();
 			testSmartSharpness();
 			testPaperMode();
@@ -244,6 +245,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			if(only == null || only.contains("combat"))
 			{
 				testTBotAlone();
+				testTargetFilter();
 				testSimpleSwap();
 				testSmartSharpness();
 				testPaperMode();
@@ -364,6 +366,40 @@ public final class BaselineClientTest implements FabricClientGameTest
 				"%.1f CPS for 9 set", cps));
 	}
 	
+	/**
+	 * The filter is the default target path, and the rest of the suite never
+	 * exercises it (every other test runs with Targets = Anything), so a
+	 * filter that silently rejects everything stays green. Attack a golem
+	 * through it both ways.
+	 */
+	private void testTargetFilter()
+	{
+		arena("diamond_sword", "stick");
+		spawnGolem(3.2);
+		String why = ctx.computeOnClient(mc -> {
+			var f = new com.baseline.client.combat.TargetFilter();
+			for(net.minecraft.world.entity.Entity e
+				: mc.level.entitiesForRendering())
+				if(e instanceof net.minecraft.world.entity.animal.golem.IronGolem)
+					return f.rejection(e);
+			return "no golem";
+		});
+		pass("TargetFilter: a golem is a type the filter skips by default",
+			"type".equals(why), String.valueOf(why));
+
+		module(TBot.class, t -> {
+			choice(t, "Targets", "FILTERED");
+			set(t, "Golems", true);
+			set(t, "Jitter", 0.0);
+			set(t, "Reaction", 0.0);
+			set(t, "Skip chance", 0.0);
+			set(t, "Crit timing", false);
+		});
+		List<Float> hits = run(60, never(), true, false);
+		pass("TBot with the filter on still attacks", hits.size() >= 3,
+			hits.size() + " hits in 60 ticks");
+	}
+
 	private void testSimpleSwap()
 	{
 		arena("diamond_sword", "stick");
