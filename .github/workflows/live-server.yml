@@ -24,6 +24,10 @@ on:
         description: Install Vulcan 2.9.7.28 + PacketEvents (CI config)
         type: boolean
         default: true
+      op:
+        description: Op the player (op bypasses Vulcan checks)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,6 +55,7 @@ jobs:
           PLAYER: ${{ inputs.player }}
           GRIM: ${{ inputs.grim }}
           VULCAN: ${{ inputs.vulcan }}
+          OP: ${{ inputs.op }}
           MINUTES: ${{ inputs.minutes }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -58,6 +63,12 @@ jobs:
           curl -sSL -o server/paper.jar 'https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar'
           if [ "$GRIM" = "true" ]; then
             curl -sSL -o server/plugins/GrimAC.jar 'https://cdn.modrinth.com/data/LJNGWSvH/versions/baDrVvfo/grimac-bukkit-2.3.74.jar'
+          fi
+          if [ "$VULCAN" = "true" ]; then
+            curl -sSL -o server/plugins/PacketEvents.jar 'https://github.com/retrooper/packetevents/releases/download/v2.14.0/packetevents-spigot-2.14.0.jar'
+            gh release download ac-vulcan --pattern 'Vulcan-*.jar' --output server/plugins/Vulcan.jar
+            mkdir -p server/plugins/Vulcan
+            cp ci/vulcan-config.yml server/plugins/Vulcan/config.yml
           fi
           printf 'eula=true\n' > server/eula.txt
           cat > server/server.properties <<'EOF'
@@ -75,7 +86,9 @@ jobs:
           EOF
           # offline-mode UUIDs so the op/whitelist entries match a cracked login
           UUID=$(python3 -c "import hashlib,uuid;print(uuid.UUID(bytes=hashlib.md5(('OfflinePlayer:'+'$PLAYER').encode()).digest(),version=3))")
-          printf '[{"uuid":"%s","name":"%s","level":4,"bypassesPlayerLimit":true}]\n' "$UUID" "$PLAYER" > server/ops.json
+          if [ "$OP" = "true" ]; then
+            printf '[{"uuid":"%s","name":"%s","level":4,"bypassesPlayerLimit":true}]\n' "$UUID" "$PLAYER" > server/ops.json
+          fi
           printf '[{"uuid":"%s","name":"%s"}]\n' "$UUID" "$PLAYER" > server/whitelist.json
           cd server
           java -Xms1G -Xmx2G -jar paper.jar --nogui > paper.log 2>&1 &
