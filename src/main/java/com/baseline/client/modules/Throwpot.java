@@ -74,7 +74,8 @@ public final class Throwpot extends Module
 	private static final int HOTBAR = 9;
 	
 	private final Choice<Type> type = add(new Choice<>("Type",
-		"What to heal with.", Type.BOTH));
+		"What to heal with. Splash potions land where you look, so aim"
+			+ " down.", Type.BOTH));
 	private final Choice<Mode> mode = add(new Choice<>("Mode",
 		"Dynamic: only as much as your missing health needs. Single: one item.",
 		Mode.DYNAMIC));
@@ -130,8 +131,8 @@ public final class Throwpot extends Module
 		if(random.on())
 			Collections.shuffle(order);
 		
-		float missing =
-			p.getMaxHealth() - (p.getHealth() + p.getAbsorptionAmount());
+		// Vape ignores absorption here too: it is not health we can heal
+		float missing = p.getMaxHealth() - p.getHealth();
 		float queued = 0;
 		for(int slot : order)
 		{
@@ -164,7 +165,8 @@ public final class Throwpot extends Module
 				|| held.getCount() < eatCount)
 			{
 				eating = false;
-				if(throwBowls.on())
+				if(throwBowls.on() && p.getInventory().getSelectedSlot()
+					== eatSlot)
 					dropHeld(p);
 				wait = ticks(delay.value());
 				target = -1;
@@ -221,7 +223,7 @@ public final class Throwpot extends Module
 			eating = true;
 			eatSlot = target;
 			eatCount = stack.getCount();
-			eatTimeout = 45;
+			eatTimeout = 80;
 		}
 		else
 		{
@@ -266,8 +268,12 @@ public final class Throwpot extends Module
 		{
 			int best = 0;
 			for(MobEffectInstance effect : contents.getAllEffects())
-				if(effect.is(MobEffects.INSTANT_HEALTH)
-					|| effect.is(MobEffects.REGENERATION))
+				// instant health is 4 << amplifier; regeneration is a
+				// rough estimate, it heals over time
+				if(effect.is(MobEffects.INSTANT_HEALTH))
+					best = Math.max(best,
+						4 << Math.min(effect.getAmplifier(), 5));
+				else if(effect.is(MobEffects.REGENERATION))
 					best = Math.max(best,
 						4 * (effect.getAmplifier() + 1));
 			if(best > 0)

@@ -1763,22 +1763,24 @@ public final class BaselineClientTest implements FabricClientGameTest
 	private void testThrowpot()
 	{
 		arena("diamond_sword");
-		cmd("effect clear @a");
-		cmd("effect give @a instant_health 1 5 true");
 		cmd("give @a mushroom_stew 3");
-		cmd("damage @a 18");
+		// 2 HP so soup is worth eating, and an empty food bar because
+		// vanilla refuses food at 20 (effect clear does not touch it)
+		cmd("data merge entity @a {Health:2.0f,foodLevel:4,"
+			+ "foodSaturationLevel:0.0f}");
 		ctx.waitTicks(5);
 		int before = ctx.computeOnClient(
 			mc -> mc.player.getInventory().getSelectedSlot());
 		module(Throwpot.class, m ->
 		{
-			m.setEnabled(true);
+			// build() snapshots the settings at enable, so set them first
 			choice(m, "Type", "SOUP");
 			choice(m, "Mode", "SINGLE");
 			set(m, "Delay", 0.0);
 			set(m, "Throw bowls", false);
+			m.setEnabled(true);
 		});
-		ctx.waitTicks(100);
+		ctx.waitTicks(150);
 		int stew = ctx.computeOnClient(mc ->
 		{
 			int n = 0;
