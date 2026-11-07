@@ -1792,9 +1792,12 @@ public final class BaselineClientTest implements FabricClientGameTest
 		});
 		int slot = ctx.computeOnClient(
 			mc -> mc.player.getInventory().getSelectedSlot());
+		int[] vitals = ctx.computeOnClient(mc -> new int[]{
+			(int)mc.player.getHealth(), mc.player.getFoodData().getFoodLevel()});
 		pass("Throwpot: eats one soup and restores the hotbar slot",
 			stew == 2 && slot == before,
-			"stew " + stew + ", slot " + slot + "/" + before);
+			"stew " + stew + ", slot " + slot + "/" + before + ", hp "
+				+ vitals[0] + ", food " + vitals[1]);
 	}
 	
 	/**
