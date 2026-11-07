@@ -941,7 +941,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 		cmd("effect clear @a");
 		cmd("give @a totem_of_undying 8");
 		ctx.waitTicks(20);
-		pass("AutoTotem: fills an empty offhand", totemOffhand());
+		pass("AutoTotem: fills an empty offhand", totemOffhand(),
+			"offhand totem");
 
 		// A fatal hit while walking. The old menu-click swap is cancelled by
 		// Grim's MultiActionsC here; the vanilla offhand packet is not.
@@ -951,7 +952,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.waitTicks(10);
 		boolean moving = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
 		ctx.runOnClient(mc -> mc.options.keyUp.setDown(false));
-		pass("AutoTotem: refills while walking", moving && totemOffhand());
+		pass("AutoTotem: refills while walking", moving && totemOffhand(),
+			"walking and offhand totem");
 
 		module(AutoTotem.class, m -> m.setEnabled(false));
 	}
