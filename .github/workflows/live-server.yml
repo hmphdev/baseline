@@ -1,9 +1,11 @@
 name: Live server
 
-# Manual only: hosts a Paper server (optionally with GrimAC) for a while and
-# exposes it through a public tunnel, because Actions runners have no inbound
-# ports. Join the address printed in the job summary. The job dies when the
-# time runs out (max ~5.5 hours, a runner's hard limit is 6).
+# Manual only: hosts a Paper server (optionally with GrimAC) and exposes it
+# through a public tunnel, because Actions runners have no inbound ports.
+# The address is posted to ntfy.sh/baseline-live-hebei77 and printed in the
+# job log; join it and play. The job dies when the time runs out (a runner's
+# hard limit is 6 hours).
+
 on:
   workflow_dispatch:
     inputs:
@@ -35,10 +37,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Start Paper
+      # One step on purpose: the runner kills a step's background processes
+      # when the step ends, so the server and the tunnel must outlive the
+      # commands that started them only inside the same step.
+      - name: Host Paper and keep it up
         env:
           PLAYER: ${{ inputs.player }}
           GRIM: ${{ inputs.grim }}
+          MINUTES: ${{ inputs.minutes }}
         run: |
           mkdir -p server/plugins
           curl -sSL -o server/paper.jar 'https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar'
@@ -65,14 +71,14 @@ jobs:
           printf '[{"uuid":"%s","name":"%s"}]\n' "$UUID" "$PLAYER" > server/whitelist.json
           cd server
           java -Xms1G -Xmx2G -jar paper.jar --nogui > paper.log 2>&1 &
-          echo $! > paper.pid
+          cd ..
           for i in $(seq 1 150); do
-            grep -q 'Done (' paper.log && break
+            grep -q 'Done (' server/paper.log && break
             sleep 2
           done
-          grep -q 'Done (' paper.log || { tail -100 paper.log; exit 1; }
-      - name: Open the tunnel
-        run: |
+          grep -q 'Done (' server/paper.log || { tail -100 server/paper.log; exit 1; }
+          timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/25565' \
+            || { echo 'Paper is not listening on 25565'; exit 1; }
           curl -sSL 'https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz' | tar xz
           ./bore local 25565 --to bore.pub > bore.log 2>&1 &
           for i in $(seq 1 30); do
@@ -80,38 +86,18 @@ jobs:
             sleep 1
           done
           ADDR=$(grep -o 'bore.pub:[0-9]*' bore.log | head -1)
-          if [ -z "$ADDR" ]; then cat bore.log; exit 1; fi
-          echo "JOIN_ADDR=$ADDR" >> "$GITHUB_ENV"
-          {
-            echo "### Join \`$ADDR\` as \`${{ inputs.player }}\` (op)"
-            echo ''
-            echo "Grim alerts are reported below and in the job log."
-          } >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$ADDR" ] || { cat bore.log; exit 1; }
+          echo "### Join \`$ADDR\` as \`$PLAYER\` (op)" >> "$GITHUB_STEP_SUMMARY"
           echo "server up at $ADDR"
-      - name: Publish the address
-        uses: actions/upload-artifact@v5
-        with:
-          name: live-address
-          path: bore.log
-          retention-days: 1
-      - name: Keep it running
-        run: |
-          end=$(( $(date +%s) + ${{ inputs.minutes }} * 60 ))
-          seen=0
+          curl -s -m 10 -d "$ADDR" 'https://ntfy.sh/baseline-live-hebei77' >/dev/null || true
+          end=$(( $(date +%s) + MINUTES * 60 ))
           while [ "$(date +%s)" -lt "$end" ]; do
             sleep 30
             alerts=$(grep -aE 'failed.*\(x[0-9]+\)' server/logs/latest.log 2>/dev/null | tail -5)
             if [ -n "$alerts" ]; then
-              echo "::warning::Grim alerts"
               echo "$alerts"
               echo "$alerts" >> "$GITHUB_STEP_SUMMARY"
             fi
           done
-      - name: Grim alerts
-        if: always()
-        run: |
           echo '--- Grim alerts ---' >> "$GITHUB_STEP_SUMMARY"
           grep -aE 'failed.*\(x[0-9]+\)' server/logs/latest.log 2>/dev/null | tail -50 >> "$GITHUB_STEP_SUMMARY" || echo none >> "$GITHUB_STEP_SUMMARY"
-      - name: Stop the server
-        if: always()
-        run: kill "$(cat server/paper.pid 2>/dev/null)" 2>/dev/null || true
