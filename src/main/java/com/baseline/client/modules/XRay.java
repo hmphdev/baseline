@@ -7,69 +7,46 @@ import java.util.Map;
 
 import com.baseline.client.event.Events;
 import com.baseline.client.mixin.OptionInstanceAccessor;
-import com.baseline.client.render.EspModule;
-import com.baseline.client.render.EspTarget;
-import com.baseline.client.setting.Choice;
-import com.baseline.client.setting.Slider;
+import com.baseline.client.module.Category;
+import com.baseline.client.module.Module;
 import com.baseline.client.setting.Text;
 import com.baseline.client.setting.Toggle;
 import com.baseline.client.xray.OreKind;
 import com.baseline.client.xray.OreSim;
 
+import it.unimi.dsi.fastutil.longs.Long2ByteMap;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * Shows ores through walls.
  *
- * Normal mode redraws the world with only the ore blocks the server sent:
- * the chunk mesher is told every other block is air ({@link #override}), so
- * the ores are real, cached geometry with no per-frame cost that grows with
- * their number. Servers with anti-xray (Paper) hide most of them, or mix in
- * fake ones.
+ * The chunk mesher is told every block outside the enabled ores is air
+ * ({@link #override}), so the ores are real, cached geometry and the
+ * per-frame cost does not grow with their number. Servers with anti-xray
+ * (Paper) hide most ores, or mix in fake ones.
  *
  * World seed mode doesn't trust the server's blocks at all: with the
  * world's seed it re-runs vanilla's ore generation for each chunk
- * ({@link OreSim}) and shows where the real ores are, as long as the block
+ * ({@link OreSim}) and draws those ores instead, as long as the block
  * there hasn't been dug out.
  *
  * Both modes work in the background on a time budget (at most a couple of
- * milliseconds per tick, nearest chunks first), cache each chunk once, and
- * draw only the nearest boxes, so they stay smooth on phones.
+ * milliseconds per tick, nearest chunks first) and cache each chunk once.
  */
-public final class XRay extends EspModule
+public final class XRay extends Module
 {
 	/** Work per tick, nanoseconds. */
 	private static final long BUDGET = 2_000_000L;
-	private static final int REFRESH_TICKS = 10;
 	/** Normal mode rescans a chunk this often (blocks change). */
 	private static final int RESCAN_TICKS = 100;
-
-	public enum Style
-	{
-		BOX("Box"),
-		BOX_TRACERS("Box + tracers");
-
-		private final String label;
-
-		Style(String label)
-		{
-			this.label = label;
-		}
-
-		@Override
-		public String toString()
-		{
-			return label;
-		}
-	}
 
 	private final Toggle seedMode = add(new Toggle("World seed",
 		"Work out where ores are from the world seed (vanilla generation)"
@@ -91,19 +68,6 @@ public final class XRay extends EspModule
 					default -> true;
 				})));
 	}
-	private final Slider range = add(new Slider("Range",
-		"Furthest ore to show, in blocks. Larger ranges do more work.", 48, 16,
-		128, 16)).visibleWhen(seedMode::on);
-	private final Slider limit = add(new Slider("Max shown",
-		"Only the nearest this many ores are drawn.", 300, 50, 1000, 50))
-		.visibleWhen(seedMode::on);
-	private final Choice<Style> style = add(new Choice<>("Style",
-		"Box: a frame drawn on screen. Tracers: a line from the middle of the"
-			+ " screen to each one.",
-		Style.BOX)).visibleWhen(seedMode::on);
-	private final Toggle fill = add(new Toggle("Fill",
-		"Tint the inside of each box.", true)).visibleWhen(seedMode::on);
-
 	/** The enabled XRay, read by the mesher threads. */
 	private static volatile XRay active;
 	/** Gamma to put back on disable, null while fullbright is off. */
@@ -120,6 +84,15 @@ public final class XRay extends EspModule
 	/** Seed mode, overworld: the big copper and iron veins per chunk. */
 	private final Long2ObjectOpenHashMap<OreSim.ChunkOres> veins =
 		new Long2ObjectOpenHashMap<>();
+	/**
+	 * Seed mode, read by the mesher threads: per chunk, block position to
+	 * {@link OreKind} ordinal. Published as an immutable snapshot, rebuilt on
+	 * the client thread when a result lands.
+	 */
+	private final Long2ObjectOpenHashMap<Long2ByteMap> oreIndexBuild =
+		new Long2ObjectOpenHashMap<>();
+	private volatile Long2ObjectOpenHashMap<Long2ByteMap> oreIndex =
+		new Long2ObjectOpenHashMap<>();
 	private final java.util.Set<Long> veinsPending = new java.util.HashSet<>();
 	private final java.util.concurrent.ConcurrentLinkedQueue<Object[]> veinsDone =
 		new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -133,10 +106,6 @@ public final class XRay extends EspModule
 			t.setPriority(Thread.MIN_PRIORITY);
 			return t;
 		});
-	/** Nearest ores, boxed once per refresh and reused every frame. */
-	private List<EspTarget> shown = List.of();
-	private boolean shownFill;
-	private boolean shownTracers;
 	private ClientLevel cachedFor;
 	private Long cachedSeed;
 	private boolean cachedMode;
@@ -146,7 +115,8 @@ public final class XRay extends EspModule
 
 	public XRay()
 	{
-		super("XRay", "Shows ores through walls (optionally from the seed).");
+		super("XRay", "Shows ores through walls (optionally from the seed).",
+			Category.RENDER);
 	}
 
 	@Override
@@ -164,6 +134,7 @@ public final class XRay extends EspModule
 	protected void onDisable()
 	{
 		active = null;
+		ready = false;
 		fullbright(false);
 		repaint();
 		clear();
@@ -172,28 +143,53 @@ public final class XRay extends EspModule
 	/**
 	 * What the chunk mesher should see at {@code pos}: null for the real
 	 * block, otherwise the block to draw instead. Called from the mesher's
-	 * worker threads, so it only reads settings. World seed mode keeps its
-	 * box overlay and leaves the world alone.
+	 * worker threads, so it only reads settings and the published index.
 	 */
 	public static BlockState override(BlockState real, BlockPos pos)
 	{
 		XRay x = active;
-		return x == null || x.seedMode.on() ? null : x.decide(real);
+		return x == null ? null : x.decide(real, pos);
 	}
 
-	private BlockState decide(BlockState real)
+	private BlockState decide(BlockState real, BlockPos pos)
 	{
-		OreKind k = OreKind.of(real);
-		if(k != null && show.get(k).on())
+		if(!seedMode.on())
+		{
+			OreKind k = OreKind.of(real);
+			return k != null && show.get(k).on() ? null
+				: Blocks.AIR.defaultBlockState();
+		}
+		if(!simReady())
 			return null;
-		return Blocks.AIR.defaultBlockState();
+		Long2ByteMap m = oreIndex.get(chunkKey(pos.getX() >> 4,
+			pos.getZ() >> 4));
+		byte id = m == null ? -1 : m.getOrDefault(pos.asLong(), (byte)-1);
+		if(id < 0)
+			return Blocks.AIR.defaultBlockState();
+		OreKind k = OreKind.values()[id];
+		// the client still says the ore is there, so it wasn't dug out
+		if(!show.get(k).on() || real.isAir()
+			|| !real.getFluidState().isEmpty())
+			return Blocks.AIR.defaultBlockState();
+		if(OreKind.of(real) == k)
+			return null;
+		boolean nether = mc.level != null
+			&& mc.level.dimension().equals(Level.NETHER);
+		return k.displayState(pos.getY(), nether);
+	}
+
+	/** Seed mode can only draw what it was able to simulate. */
+	private static volatile boolean ready;
+
+	private boolean simReady()
+	{
+		return ready;
 	}
 
 	/** True while the module is on (the mesher hides fluids then). */
 	public static boolean active()
 	{
-		XRay x = active;
-		return x != null && !x.seedMode.on();
+		return active != null;
 	}
 
 	/** Puts the player's own gamma back (game is closing). */
@@ -233,13 +229,15 @@ public final class XRay extends EspModule
 			sx + r, level.getMaxSectionY(), sz + r);
 	}
 
-	/** Changes with the mode and the enabled ores. */
+	/** Changes with the mode, the enabled ores and seed readiness. */
 	private int paintKey()
 	{
 		int key = seedMode.on() ? 1 : 0;
 		for(OreKind k : OreKind.values())
 			if(show.get(k).on())
 				key |= 2 << k.ordinal();
+		if(seedMode.on() && simReady())
+			key |= 1 << 30;
 		return key;
 	}
 
@@ -251,7 +249,8 @@ public final class XRay extends EspModule
 		veinsDone.clear();
 		chunks.clear();
 		scannedAt.clear();
-		shown = List.of();
+		oreIndexBuild.clear();
+		oreIndex = new Long2ObjectOpenHashMap<>();
 	}
 
 	@Override
@@ -268,14 +267,9 @@ public final class XRay extends EspModule
 				return "no seed";
 			if(mc.level != null && !OreSim.supports(mc.level.dimension()))
 				return "n/a here";
+			return String.valueOf(oreIndex.size());
 		}
-		return seedMode.on() ? String.valueOf(shown.size()) : null;
-	}
-
-	/** Number of ore boxes currently drawn (for tests). */
-	public int count()
-	{
-		return shown.size();
+		return null;
 	}
 
 	/** Chunks with results (for tests). */
@@ -290,14 +284,13 @@ public final class XRay extends EspModule
 		return workChunks == 0 ? 0 : workNanos / 1000.0 / workChunks;
 	}
 
-	/** True if an ore box is drawn at this block (for tests). */
+	/** True if the mesher draws an ore at this block (for tests). */
 	public boolean isShown(BlockPos pos)
 	{
-		AABB box = new AABB(pos);
-		for(EspTarget s : shown)
-			if(s.box().equals(box))
-				return true;
-		return false;
+		BlockState real = mc.level == null
+			? Blocks.AIR.defaultBlockState() : mc.level.getBlockState(pos);
+		BlockState drawn = decide(real, pos);
+		return OreKind.isOre(drawn != null ? drawn : real);
 	}
 	
 	/** True once a chunk has results (for tests). */
@@ -352,17 +345,22 @@ public final class XRay extends EspModule
 		if(level == null || mc.player == null)
 		{
 			clear();
+			ready = false;
 			cachedFor = null;
 			return;
 		}
+		boolean useSeed = seedMode.on();
+		Long s = useSeed ? seedValue() : null;
+		if(useSeed)
+			OreSim.load();
+		ready = useSeed && OreSim.ready() && s != null
+			&& OreSim.supports(level.dimension());
 		int paint = paintKey();
 		if(paint != paintedFor)
 		{
 			paintedFor = paint;
 			repaint();
 		}
-		boolean useSeed = seedMode.on();
-		Long s = useSeed ? seedValue() : null;
 		if(level != cachedFor || useSeed != cachedMode
 			|| useSeed && !java.util.Objects.equals(s, cachedSeed))
 		{
@@ -372,17 +370,10 @@ public final class XRay extends EspModule
 			cachedMode = useSeed;
 			cachedSeed = s;
 		}
-		if(useSeed)
-		{
-			OreSim.load();
-			if(s == null || !OreSim.supports(level.dimension()))
-			{
-				shown = List.of();
-				return;
-			}
-		}
+		if(useSeed && !ready)
+			return;
 
-		int r = (int)Math.ceil(range.value() / 16);
+		int r = mc.options.renderDistance().get();
 		int pcx = mc.player.getBlockX() >> 4, pcz = mc.player.getBlockZ() >> 4;
 		forgetFar(pcx, pcz, r + 2);
 
@@ -413,10 +404,6 @@ public final class XRay extends EspModule
 
 		if(useSeed && OreSim.hasVeins(level.dimension()))
 			updateVeins(level, s, pcx, pcz, r);
-		
-		// normal mode draws the world itself, so there are no boxes to build
-		if(useSeed && tick % REFRESH_TICKS == 0)
-			refresh(level, pcx, pcz, r, useSeed);
 	}
 
 	/**
@@ -431,7 +418,11 @@ public final class XRay extends EspModule
 			long key = (Long)done[1];
 			veinsPending.remove(key);
 			if((Integer)done[0] == generation && done[2] != null)
+			{
 				veins.put(key, (OreSim.ChunkOres)done[2]);
+				reindex(key);
+				dirtyChunk(level, keyX(key), keyZ(key));
+			}
 		}
 		if(veinsPending.size() >= MAX_PENDING)
 			return;
@@ -483,8 +474,36 @@ public final class XRay extends EspModule
 		OreSim.ChunkOres ores = OreSim.simulate(level, s, x, z);
 		if(ores == null)
 			return false;
-		chunks.put(chunkKey(x, z), ores);
+		long key = chunkKey(x, z);
+		chunks.put(key, ores);
+		reindex(key);
+		dirtyChunk(level, x, z);
 		return true;
+	}
+
+	/**
+	 * Rebuilds the {@link #oreIndex} view of one chunk: the simulated ores
+	 * plus the big veins. The snapshot is copied so mesher threads can read
+	 * it without a lock while the client thread keeps changing the source
+	 * maps.
+	 */
+	private void reindex(long key)
+	{
+		Long2ByteOpenHashMap m = new Long2ByteOpenHashMap();
+		for(OreSim.ChunkOres c : new OreSim.ChunkOres[]{
+			chunks.get(key), veins.get(key)})
+			if(c != null)
+				for(int i = 0; i < c.size(); i++)
+					m.put(c.pos()[i], c.kind()[i]);
+		oreIndexBuild.put(key, m);
+		oreIndex = new Long2ObjectOpenHashMap<>(oreIndexBuild);
+	}
+
+	/** Repaints a chunk after its seed ores arrived. */
+	private void dirtyChunk(ClientLevel level, int x, int z)
+	{
+		level.setSectionRangeDirty(x, level.getMinSectionY(), z,
+			x, level.getMaxSectionY(), z);
 	}
 
 	/** Normal mode: the ore blocks the client has, sections skipped fast. */
@@ -534,110 +553,9 @@ public final class XRay extends EspModule
 			|| Math.abs(keyZ(k) - pcz) > keep);
 		scannedAt.keySet().removeIf(k -> Math.abs(keyX(k) - pcx) > keep
 			|| Math.abs(keyZ(k) - pcz) > keep);
-	}
-
-	/**
-	 * The nearest enabled ores in range. Seed mode leaves out blocks the
-	 * client shows as dug out (air or liquid).
-	 */
-	private void refresh(ClientLevel level, int pcx, int pcz, int r,
-		boolean useSeed)
-	{
-		boolean[] on = new boolean[OreKind.values().length];
-		boolean any = false;
-		for(OreKind k : OreKind.values())
-			any |= on[k.ordinal()] = show.get(k).on();
-		if(!any)
-		{
-			shown = List.of();
-			return;
-		}
-		boolean filled = fill.on();
-		boolean tracers = style.is(Style.BOX_TRACERS);
-		double px = mc.player.getX(), py = mc.player.getEyeY(),
-			pz = mc.player.getZ();
-		double max = range.value() * range.value();
-		List<long[]> found = new ArrayList<>();
-		BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-		for(int x = pcx - r; x <= pcx + r; x++)
-			for(int z = pcz - r; z <= pcz + r; z++)
-			{
-				for(OreSim.ChunkOres c : new OreSim.ChunkOres[]{
-					chunks.get(chunkKey(x, z)), veins.get(chunkKey(x, z))})
-				for(int i = 0; c != null && i < c.size(); i++)
-				{
-					if(!on[c.kind()[i]])
-						continue;
-					long p = c.pos()[i];
-					double dx = BlockPos.getX(p) + 0.5 - px;
-					double dy = BlockPos.getY(p) + 0.5 - py;
-					double dz = BlockPos.getZ(p) + 0.5 - pz;
-					double d2 = dx * dx + dy * dy + dz * dz;
-					if(d2 > max)
-						continue;
-					if(useSeed)
-					{
-						BlockState st = level.getBlockState(m.set(p));
-						if(st.isAir() || !st.getFluidState().isEmpty())
-							continue;
-					}
-					found.add(new long[]{p, Double.doubleToRawLongBits(d2),
-						c.kind()[i]});
-				}
-			}
-		found.sort((a, b) -> Double.compare(Double.longBitsToDouble(a[1]),
-			Double.longBitsToDouble(b[1])));
-		int n = Math.min(found.size(), limit.intValue());
-		List<EspTarget> out = new ArrayList<>(n);
-		OreKind[] kinds = OreKind.values();
-		for(int i = 0; i < n; i++)
-		{
-			long[] f = found.get(i);
-			out.add(new EspTarget(new AABB(BlockPos.of(f[0])),
-				kinds[(int)f[2]].color, null, -1, true, filled, tracers,
-				Double.longBitsToDouble(f[1])));
-		}
-		shown = out;
-		shownFill = filled;
-		shownTracers = tracers;
-	}
-
-	@Override
-	public void collect(float partialTick, List<EspTarget> out)
-	{
-		if(!seedMode.on())
-			return;
-		boolean filled = fill.on();
-		boolean tracers = style.is(Style.BOX_TRACERS);
-		if(filled != shownFill || tracers != shownTracers)
-		{
-			// a setting changed between refreshes: rebox the cached ores
-			List<EspTarget> rebuilt = new ArrayList<>(shown.size());
-			for(EspTarget t : shown)
-				rebuilt.add(new EspTarget(t.box(), t.color(), null, -1, true,
-					filled, tracers, t.distSq()));
-			shown = rebuilt;
-			shownFill = filled;
-			shownTracers = tracers;
-		}
-		if(mc.player == null)
-		{
-			out.addAll(shown);
-			return;
-		}
-		// Cheap frustum cull. The wide margin covers a third-person camera
-		// and a box straddling the view plane; only clearly behind is dropped.
-		Vec3 eye = mc.player.getEyePosition(partialTick);
-		Vec3 look = mc.player.getViewVector(partialTick);
-		for(EspTarget t : shown)
-		{
-			AABB b = t.box();
-			double dx = (b.minX + b.maxX) * 0.5 - eye.x;
-			double dy = (b.minY + b.maxY) * 0.5 - eye.y;
-			double dz = (b.minZ + b.maxZ) * 0.5 - eye.z;
-			if(dx * look.x + dy * look.y + dz * look.z > -4.0)
-				out.add(t);
-		}
+		if(oreIndexBuild.keySet().removeIf(k -> Math.abs(keyX(k) - pcx) > keep
+			|| Math.abs(keyZ(k) - pcz) > keep))
+			oreIndex = new Long2ObjectOpenHashMap<>(oreIndexBuild);
 	}
 
 	private static long chunkKey(int x, int z)

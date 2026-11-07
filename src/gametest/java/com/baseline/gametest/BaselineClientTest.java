@@ -1929,8 +1929,6 @@ public final class BaselineClientTest implements FabricClientGameTest
 			// --- normal mode: exactly the client's ore blocks
 			module(XRay.class, x -> {
 				set(x, "World seed", false);
-				set(x, "Range", 64.0);
-				set(x, "Max shown", 1000.0);
 				for(com.baseline.client.xray.OreKind k
 					: com.baseline.client.xray.OreKind.values())
 					set(x, k.toString(), true);
@@ -1953,7 +1951,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 								.getBlockState(new BlockPos((cx << 4) + bx, y,
 									(cz << 4) + bz))) == com.baseline.client.xray.OreKind.COAL)
 								real++;
-				return found.size() + " " + real + " shown " + x.count();
+				return found.size() + " " + real + " chunks " + x.chunkCount();
 			});
 			String[] np = normal.split(" ");
 			pass("XRay: finds every coal ore in the chunk",
@@ -2027,6 +2025,28 @@ public final class BaselineClientTest implements FabricClientGameTest
 			pass("XRay seed: a chunk takes under 5 ms", us > 0 && us < 5000,
 				String.format(java.util.Locale.ROOT, "%.0f us per chunk", us));
 			
+			// seed mode still shows an ore where the client was told stone
+			String fake = ctx.computeOnClient(mc -> {
+				List<BlockPos> d = Baseline.modules().get(XRay.class)
+					.oresIn(chunk[0], chunk[1],
+						com.baseline.client.xray.OreKind.DIAMOND);
+				return d.isEmpty() ? "none"
+					: d.get(0).getX() + " " + d.get(0).getY() + " "
+						+ d.get(0).getZ();
+			});
+			if(!fake.equals("none"))
+			{
+				String[] f = fake.split(" ");
+				BlockPos p = new BlockPos(Integer.parseInt(f[0]),
+					Integer.parseInt(f[1]), Integer.parseInt(f[2]));
+				cmd("setblock " + fake + " stone");
+				ctx.waitTicks(5);
+				boolean shown = ctx.computeOnClient(mc ->
+					Baseline.modules().get(XRay.class).isShown(p));
+				pass("XRay seed: shows an ore the server hid as stone",
+					shown, "diamond at " + fake);
+			}
+			
 			// dug-out ores disappear
 			String dug = ctx.computeOnClient(mc -> {
 				XRay x = Baseline.modules().get(XRay.class);
@@ -2092,8 +2112,6 @@ public final class BaselineClientTest implements FabricClientGameTest
 			
 			module(XRay.class, x -> {
 				set(x, "World seed", false);
-				set(x, "Range", 64.0);
-				set(x, "Max shown", 1000.0);
 				for(com.baseline.client.xray.OreKind k
 					: com.baseline.client.xray.OreKind.values())
 					set(x, k.toString(), true);

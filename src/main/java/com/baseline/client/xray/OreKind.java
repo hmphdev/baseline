@@ -57,6 +57,20 @@ public enum OreKind
 		return BY_BLOCK.containsKey(state.getBlock());
 	}
 	
+	/**
+	 * The block state to draw for a simulated ore at this height: the
+	 * deepslate variant below y 0, or the plain one.
+	 */
+	public BlockState displayState(int y, boolean nether)
+	{
+		if(this == GOLD && nether)
+			return Blocks.NETHER_GOLD_ORE.defaultBlockState();
+		if(this == QUARTZ || this == ANCIENT_DEBRIS)
+			return blocks[0].defaultBlockState();
+		return (y < 0 && blocks.length > 1 ? blocks[1] : blocks[0])
+			.defaultBlockState();
+	}
+	
 	/** True for the deepslate variant of an overworld ore. */
 	static boolean deepslate(BlockState state)
 	{

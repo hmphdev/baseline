@@ -60,8 +60,9 @@ so the ores are real cached geometry and the cost does not grow with their
 number) and turns on fullbright; the player's gamma is put back on disable.
 On Paper with anti-xray the ore blocks the server sent are mostly hidden or
 fake. With
-**World seed** on it ignores them and re-runs vanilla's ore generation for
-each chunk from the seed (typed in, or your own singleplayer world's):
+**World seed** on it ignores them and draws the ores re-generated for
+each chunk from the seed instead, the same way (typed in, or your own
+singleplayer world's):
 - Ore features use vanilla's own worldgen data and placement code, in
   vanilla's order with the same random seeds; the vein shapes are re-done
   without touching the world. Blocks are read from your copy of the
