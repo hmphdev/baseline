@@ -14,6 +14,7 @@ import com.baseline.client.modules.HitSelect;
 import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.WTap;
 import com.baseline.client.modules.TBot;
+import com.baseline.client.modules.Throwpot;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.AntiWeb;
@@ -197,6 +198,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testDive("Spear dive (on hit): spear reach, mace smash", "HIT", true);
 			testDive("While aiming: spear dive", "AIM", true);
 			testEsp();
+			testThrowpot();
 			testEnchantCracker();
 			screenshots();
 			fullRun = true;
@@ -1757,7 +1759,41 @@ public final class BaselineClientTest implements FabricClientGameTest
 		pass("MobESP: glow stops when disabled", off, "off " + off);
 		cmd("fill -4 -60 2 4 -57 8 air");
 	}
-
+	
+	private void testThrowpot()
+	{
+		arena("diamond_sword");
+		cmd("effect clear @a");
+		cmd("effect give @a instant_health 1 5 true");
+		cmd("give @a mushroom_stew 3");
+		cmd("damage @a 18");
+		int before = ctx.computeOnClient(
+			mc -> mc.player.getInventory().getSelectedSlot());
+		module(Throwpot.class, m ->
+		{
+			m.setEnabled(true);
+			choice(m, "Type", "SOUP");
+			choice(m, "Mode", "SINGLE");
+			set(m, "Delay", 0.0);
+			set(m, "Throw bowls", false);
+		});
+		ctx.waitTicks(100);
+		int stew = ctx.computeOnClient(mc ->
+		{
+			int n = 0;
+			for(int i = 0; i < 9; i++)
+				if(mc.player.getInventory().getItem(i)
+					.is(Items.MUSHROOM_STEW))
+					n += mc.player.getInventory().getItem(i).getCount();
+			return n;
+		});
+		int slot = ctx.computeOnClient(
+			mc -> mc.player.getInventory().getSelectedSlot());
+		pass("Throwpot: eats one soup and restores the hotbar slot",
+			stew == 2 && slot == before,
+			"stew " + stew + ", slot " + slot + "/" + before);
+	}
+	
 	/**
 	 * The module list stays on screen at every size and corner: with all
 	 * modules on, a large GUI scale and the HUD at 200%, Auto fit shrinks

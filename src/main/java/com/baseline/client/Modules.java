@@ -5,6 +5,7 @@ import com.baseline.client.modules.AimAssist;
 import com.baseline.client.modules.ArmorStatus;
 import com.baseline.client.modules.AttributeSwap;
 import com.baseline.client.modules.AutoTotem;
+import com.baseline.client.modules.Throwpot;
 import com.baseline.client.modules.KeyStrokes;
 import com.baseline.client.modules.PotionEffects;
 import com.baseline.client.modules.HudModule;
@@ -43,6 +44,7 @@ final class Modules
 		m.register(new WebAura());
 		m.register(new AntiWeb());
 		m.register(new AutoTotem());
+		m.register(new Throwpot());
 		
 		// Render
 		m.register(new PlayerESP());
