@@ -1,5 +1,9 @@
 package com.baseline.client.modules;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
 import com.baseline.client.compat.Compat;
 import com.baseline.client.event.Events;
 import com.baseline.client.module.Category;
@@ -58,7 +62,12 @@ public final class AutoTotem extends Module
 		true));
 	private final Toggle hotbarOnly = add(new Toggle("Hotbar only",
 		"Only take totems from the hotbar, not the main inventory.", false));
+	private final Toggle randomSlot = add(new Toggle("Random slot",
+		"Pick a random matching slot instead of the first one.", true));
+	private final Toggle extraRandom = add(new Toggle("Extra randomization",
+		"Add up to the delay again as random jitter between swaps.", true));
 	
+	private final Random random = new Random();
 	private int wait;
 	
 	public AutoTotem()
@@ -104,7 +113,9 @@ public final class AutoTotem extends Module
 		if(slot < 36 && moving())
 			return;
 		Compat.swapOffhand(slot);
-		wait = delay.intValue();
+		int delayTicks = delay.intValue();
+		wait = delayTicks
+			+ (extraRandom.on() ? random.nextInt(delayTicks + 1) : 0);
 	}
 	
 	private boolean moving()
@@ -116,16 +127,25 @@ public final class AutoTotem extends Module
 	
 	private int find(LocalPlayer p)
 	{
+		List<Integer> slots = new ArrayList<>();
 		// hotbar first: that swap uses the vanilla offhand key packet
 		for(int i = 36; i <= LAST; i++)
-			if(p.inventoryMenu.getSlot(i).getItem().is(Items.TOTEM_OF_UNDYING))
-				return i;
-		if(hotbarOnly.on())
+			if(matches(p, i))
+				slots.add(i);
+		if(slots.isEmpty() && !hotbarOnly.on())
+			for(int i = FIRST; i < 36; i++)
+				if(matches(p, i))
+					slots.add(i);
+		if(slots.isEmpty())
 			return -1;
-		for(int i = FIRST; i < 36; i++)
-			if(p.inventoryMenu.getSlot(i).getItem().is(Items.TOTEM_OF_UNDYING))
-				return i;
-		return -1;
+		return randomSlot.on() ? slots.get(random.nextInt(slots.size()))
+			: slots.get(0);
+	}
+	
+	private static boolean matches(LocalPlayer p, int slot)
+	{
+		return p.inventoryMenu.getSlot(slot).getItem()
+			.is(Items.TOTEM_OF_UNDYING);
 	}
 	
 	private int count(LocalPlayer p)
