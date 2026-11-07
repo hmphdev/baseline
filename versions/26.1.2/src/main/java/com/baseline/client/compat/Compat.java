@@ -6,7 +6,11 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSwingPacket;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -122,7 +126,8 @@ public final class Compat
 
 	/**
 	 * Swaps the item in player-inventory menu slot {@code menuSlot} with the
-	 * offhand, the same click a player makes with the F key over a slot.
+	 * offhand. Hotbar slots use the vanilla offhand key: a window click is
+	 * rejected by Grim's MultiActionsC while the player is moving.
 	 */
 	public static void swapOffhand(int menuSlot)
 	{
@@ -130,6 +135,19 @@ public final class Compat
 		LocalPlayer p = mc.player;
 		if(p == null || mc.gameMode == null)
 			return;
+		if(menuSlot >= 36 && menuSlot <= 44)
+		{
+			int hotbar = menuSlot - 36;
+			int previous = p.getInventory().getSelectedSlot();
+			p.getInventory().setSelectedSlot(hotbar);
+			p.connection.send(new ServerboundSetCarriedItemPacket(hotbar));
+			p.connection.send(new ServerboundPlayerActionPacket(
+				ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND,
+				BlockPos.ZERO, Direction.DOWN));
+			p.getInventory().setSelectedSlot(previous);
+			p.connection.send(new ServerboundSetCarriedItemPacket(previous));
+			return;
+		}
 		mc.gameMode.handleContainerInput(p.inventoryMenu.containerId, menuSlot, 40,
 			net.minecraft.world.inventory.ContainerInput.SWAP, p);
 	}

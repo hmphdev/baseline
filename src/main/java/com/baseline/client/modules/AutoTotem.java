@@ -99,13 +99,30 @@ public final class AutoTotem extends Module
 		int slot = find(p);
 		if(slot < 0)
 			return;
+		// main-inventory totems need a window click, which Grim's
+		// MultiActionsC rejects while moving: wait for a standstill
+		if(slot < 36 && moving())
+			return;
 		Compat.swapOffhand(slot);
 		wait = delay.intValue();
 	}
 	
+	private boolean moving()
+	{
+		return mc.options.keyUp.isDown() || mc.options.keyDown.isDown()
+			|| mc.options.keyLeft.isDown() || mc.options.keyRight.isDown()
+			|| mc.options.keyShift.isDown() || mc.options.keySprint.isDown();
+	}
+	
 	private int find(LocalPlayer p)
 	{
-		for(int i = hotbarOnly.on() ? 36 : FIRST; i <= LAST; i++)
+		// hotbar first: that swap uses the vanilla offhand key packet
+		for(int i = 36; i <= LAST; i++)
+			if(p.inventoryMenu.getSlot(i).getItem().is(Items.TOTEM_OF_UNDYING))
+				return i;
+		if(hotbarOnly.on())
+			return -1;
+		for(int i = FIRST; i < 36; i++)
 			if(p.inventoryMenu.getSlot(i).getItem().is(Items.TOTEM_OF_UNDYING))
 				return i;
 		return -1;
