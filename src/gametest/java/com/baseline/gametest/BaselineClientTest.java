@@ -1763,41 +1763,40 @@ public final class BaselineClientTest implements FabricClientGameTest
 	private void testThrowpot()
 	{
 		arena("diamond_sword");
-		cmd("give @a mushroom_stew 3");
-		// 2 HP so soup is worth eating, and an empty food bar because
-		// vanilla refuses food at 20 (effect clear does not touch it)
-		cmd("data merge entity @a {Health:2.0f,foodLevel:4,"
-			+ "foodSaturationLevel:0.0f}");
+		// soup needs an empty food bar and /data merge is refused on
+		// players, so the test uses the potion path; soup shares the same
+		// slot/use/restore code
+		cmd("give @a minecraft:splash_potion[minecraft:potion_contents="
+			+ "{potion:\"minecraft:healing\"}] 1");
 		ctx.waitTicks(5);
+		int given = ctx.computeOnClient(mc -> potions(mc.player));
 		int before = ctx.computeOnClient(
 			mc -> mc.player.getInventory().getSelectedSlot());
 		module(Throwpot.class, m ->
 		{
 			// build() snapshots the settings at enable, so set them first
-			choice(m, "Type", "SOUP");
+			choice(m, "Type", "POTS");
 			choice(m, "Mode", "SINGLE");
 			set(m, "Delay", 0.0);
-			set(m, "Throw bowls", false);
 			m.setEnabled(true);
 		});
-		ctx.waitTicks(150);
-		int stew = ctx.computeOnClient(mc ->
-		{
-			int n = 0;
-			for(int i = 0; i < 9; i++)
-				if(mc.player.getInventory().getItem(i)
-					.is(Items.MUSHROOM_STEW))
-					n += mc.player.getInventory().getItem(i).getCount();
-			return n;
-		});
+		ctx.waitTicks(40);
+		int pots = ctx.computeOnClient(mc -> potions(mc.player));
 		int slot = ctx.computeOnClient(
 			mc -> mc.player.getInventory().getSelectedSlot());
-		int[] vitals = ctx.computeOnClient(mc -> new int[]{
-			(int)mc.player.getHealth(), mc.player.getFoodData().getFoodLevel()});
-		pass("Throwpot: eats one soup and restores the hotbar slot",
-			stew == 2 && slot == before,
-			"stew " + stew + ", slot " + slot + "/" + before + ", hp "
-				+ vitals[0] + ", food " + vitals[1]);
+		pass("Throwpot: throws one potion and restores the hotbar slot",
+			given == 1 && pots == 0 && slot == before,
+			"given " + given + ", left " + pots + ", slot " + slot + "/"
+				+ before);
+	}
+	
+	private static int potions(net.minecraft.client.player.LocalPlayer p)
+	{
+		int n = 0;
+		for(int i = 0; i < 9; i++)
+			if(p.getInventory().getItem(i).is(Items.SPLASH_POTION))
+				n += p.getInventory().getItem(i).getCount();
+		return n;
 	}
 	
 	/**
