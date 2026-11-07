@@ -1767,6 +1767,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		cmd("effect give @a instant_health 1 5 true");
 		cmd("give @a mushroom_stew 3");
 		cmd("damage @a 18");
+		ctx.waitTicks(5);
 		int before = ctx.computeOnClient(
 			mc -> mc.player.getInventory().getSelectedSlot());
 		module(Throwpot.class, m ->
