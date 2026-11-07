@@ -88,6 +88,12 @@ jobs:
             echo "Grim alerts are reported below and in the job log."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "server up at $ADDR"
+      - name: Publish the address
+        uses: actions/upload-artifact@v5
+        with:
+          name: live-address
+          path: bore.log
+          retention-days: 1
       - name: Keep it running
         run: |
           end=$(( $(date +%s) + ${{ inputs.minutes }} * 60 ))
