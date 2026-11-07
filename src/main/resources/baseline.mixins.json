@@ -9,6 +9,7 @@
 		"EntityRendererMixin",
 		"MinecraftInvoker",
 		"MinecraftMixin",
+		"MouseHandlerMixin",
 		"MultiPlayerGameModeMixin"
 	],
 	"injectors": {

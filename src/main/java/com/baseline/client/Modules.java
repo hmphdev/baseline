@@ -1,12 +1,19 @@
 package com.baseline.client;
 
 import com.baseline.client.module.ModuleManager;
+import com.baseline.client.modules.AimAssist;
+import com.baseline.client.modules.ArmorStatus;
 import com.baseline.client.modules.AttributeSwap;
+import com.baseline.client.modules.AutoTotem;
+import com.baseline.client.modules.KeyStrokes;
+import com.baseline.client.modules.PotionEffects;
 import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.Nametags;
 import com.baseline.client.modules.XRay;
 import com.baseline.client.modules.EnchantCracker;
+import com.baseline.client.modules.HitSelect;
 import com.baseline.client.modules.JumpReset;
+import com.baseline.client.modules.WTap;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.AntiWeb;
@@ -28,12 +35,14 @@ final class Modules
 	{
 		// Combat
 		m.register(new TBot());
+		m.register(new AimAssist());
 		m.register(new AttributeSwap());
 		m.register(new HitSelect());
 		m.register(new WTap());
 		m.register(new JumpReset());
 		m.register(new WebAura());
 		m.register(new AntiWeb());
+		m.register(new AutoTotem());
 		
 		// Render
 		m.register(new PlayerESP());
@@ -48,5 +57,8 @@ final class Modules
 		
 		// Client
 		m.register(new HudModule());
+		m.register(new KeyStrokes());
+		m.register(new PotionEffects());
+		m.register(new ArmorStatus());
 	}
 }

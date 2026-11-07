@@ -7,8 +7,11 @@ import java.util.function.Predicate;
 import com.baseline.client.Baseline;
 import com.baseline.client.gui.ClickGui;
 import com.baseline.client.module.Module;
+import com.baseline.client.modules.AimAssist;
 import com.baseline.client.modules.AttributeSwap;
+import com.baseline.client.modules.HitSelect;
 import com.baseline.client.modules.JumpReset;
+import com.baseline.client.modules.WTap;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.HudModule;
@@ -46,6 +49,7 @@ import net.minecraft.world.entity.monster.zombie.Husk;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.util.Mth;
 
 /**
  * End-to-end checks on a real client and integrated server. Every scenario
@@ -153,6 +157,16 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testCombo(false);
 				return;
 			}
+			if("wtap".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testWTapAndHitSelect();
+				return;
+			}
+			if("aim".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testAimAssist();
+				return;
+			}
 			testTBotAlone();
 			testTBotSpeed();
 			testTargetFilter();
@@ -167,6 +181,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testCombo(true);
 			testCombo(false);
 			testJumpReset();
+			testWTapAndHitSelect();
+			testAimAssist();
 			testWebAura();
 			testAntiWeb();
 			testAimHoldsBetterWeapon();
@@ -242,6 +258,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 			ctx.waitTicks(20);
 			
 			String only = System.getenv("BASELINE_ONLY");
+			if("aim".equals(only))
+			{
+				testAimAssist();
+				return;
+			}
 			if(only == null || only.contains("combat"))
 			{
 				testTBotAlone();
@@ -256,6 +277,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testDive("Spear dive (on hit): spear reach, mace smash", "HIT",
 					true);
 				testDive("While aiming: spear dive", "AIM", true);
+				testAimAssist();
 			}
 			if(only == null || only.contains("move"))
 				testJumpReset();
@@ -714,6 +736,212 @@ public final class BaselineClientTest implements FabricClientGameTest
 			.setEnabled(false));
 		return new Knock(round((float)(start - min)), jumped, stuck,
 			seenAt >= 0);
+	}
+
+	/**
+	 * Drives the two combat helpers with the same events the game posts:
+	 * WTap lets go of W after a hit and presses it again, and HitSelect drops
+	 * a click only while the target is still invulnerable.
+	 */
+	private void testWTapAndHitSelect()
+	{
+		arena("diamond_sword");
+		cmd("summon zombie 0.5 -60 3 {NoAI:1b,PersistenceRequired:1b}");
+		ctx.waitTicks(3);
+		LivingEntity target = ctx.computeOnClient(mc ->
+			mc.level.getEntitiesOfClass(LivingEntity.class,
+					mc.player.getBoundingBox().inflate(8)).stream()
+				.filter(e -> e != mc.player).findFirst().orElse(null));
+		if(target == null)
+		{
+			pass("WTap/HitSelect: test target exists", false, "no entity");
+			return;
+		}
+
+		module(WTap.class, m ->
+		{
+			m.setEnabled(true);
+			set(m, "Chance", 100.0);
+			set(m, "Release delay", 0.0);
+			set(m, "Re-press delay", 100.0);
+			set(m, "Select hits", false);
+		});
+		ctx.getInput().holdKey(o -> o.keyUp);
+		ctx.waitTicks(1);
+		boolean held = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
+
+		ctx.runOnClient(mc -> Baseline.events()
+			.post(new com.baseline.client.event.Events.BeforeAttack(target)));
+		ctx.waitTicks(1);
+		boolean letGo = ctx.computeOnClient(mc -> !mc.options.keyUp.isDown());
+		ctx.waitTicks(3);
+		boolean again = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
+		pass("WTap: releases W after a hit and presses it again",
+			held && letGo && again,
+			"held " + held + " let go " + letGo + " back " + again);
+
+		// an invulnerable target is skipped when "Select hits" is on
+		module(WTap.class, m -> set(m, "Select hits", true));
+		ctx.runOnClient(mc -> target.hurtTime = 10);
+		ctx.runOnClient(mc -> Baseline.events()
+			.post(new com.baseline.client.event.Events.BeforeAttack(target)));
+		ctx.waitTicks(1);
+		boolean stayed = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
+		pass("WTap: Select hits skips an invulnerable target", stayed,
+			"W still down " + stayed);
+
+		ctx.runOnClient(mc -> target.hurtTime = 0);
+		ctx.getInput().releaseKey(o -> o.keyUp);
+		module(WTap.class, m -> m.setEnabled(false));
+
+		module(HitSelect.class, m ->
+		{
+			m.setEnabled(true);
+			set(m, "Chance", 100.0);
+		});
+		boolean[] gate = ctx.computeOnClient(mc ->
+		{
+			target.hurtTime = 10;
+			boolean blocked = Baseline.events().post(
+				new com.baseline.client.event.Events.AttackKey(
+					new net.minecraft.world.phys.EntityHitResult(target)))
+				.cancelled();
+			target.hurtTime = 0;
+			boolean allowed = !Baseline.events().post(
+				new com.baseline.client.event.Events.AttackKey(
+					new net.minecraft.world.phys.EntityHitResult(target)))
+				.cancelled();
+			return new boolean[]{blocked, allowed};
+		});
+		pass("HitSelect: holds invulnerable hits, allows the next one",
+			gate[0] && gate[1], "blocked " + gate[0] + " allowed " + gate[1]);
+		module(HitSelect.class, m -> m.setEnabled(false));
+	}
+
+	/**
+	 * AimAssist drives the real mouse path, so the checks read the player's
+	 * yaw and pitch after real frames: the mixin, not just the module.
+	 */
+	private void testAimAssist()
+	{
+		arena("diamond_sword");
+		cmd("summon zombie 0.5 -60 3.2 {NoAI:1b,Rotation:[180f,0f],"
+			+ "PersistenceRequired:1b}");
+		ctx.waitTicks(5);
+		module(AimAssist.class, m ->
+		{
+			m.setEnabled(true);
+			set(m, "Require mouse down", false);
+			set(m, "Horizontal speed", 10.0);
+			set(m, "Aim vertically", false);
+			set(m, "Max angle", 90.0);
+			set(m, "Distance", 5.0);
+		});
+
+		// target straight down +Z, crosshair 35 degrees off it
+		yawAt(35);
+		ctx.waitTicks(25);
+		float turned = yaw();
+		pass("AimAssist: pulls the crosshair towards the target",
+			Math.abs(Mth.wrapDegrees(turned)) < 25
+				&& !Float.isNaN(turned),
+			"yaw 35 -> " + turned);
+
+		ctx.waitTicks(25);
+		float settled = yaw();
+		ctx.waitTicks(20);
+		float later = yaw();
+		pass("AimAssist: settles inside the dead zone",
+			Math.abs(Mth.wrapDegrees(later - settled)) < 2
+				&& Math.abs(Mth.wrapDegrees(later)) <= 10,
+			"yaw " + settled + " -> " + later);
+
+		// the target is 120 degrees behind the crosshair
+		yawAt(120);
+		ctx.waitTicks(20);
+		pass("AimAssist: ignores a target past Max angle",
+			Math.abs(Mth.wrapDegrees(yaw() - 120)) < 2,
+			"yaw 120 -> " + yaw());
+
+		// Require mouse down: off means still, attack held means pull
+		module(AimAssist.class, m -> set(m, "Require mouse down", true));
+		ctx.runOnClient(mc -> mc.options.keyAttack.setDown(false));
+		yawAt(35);
+		ctx.waitTicks(20);
+		boolean still = Math.abs(Mth.wrapDegrees(yaw() - 35)) < 2;
+		ctx.runOnClient(mc -> mc.options.keyAttack.setDown(true));
+		ctx.waitTicks(25);
+		boolean moved = Math.abs(Mth.wrapDegrees(yaw())) < 25;
+		ctx.runOnClient(mc -> mc.options.keyAttack.setDown(false));
+		pass("AimAssist: Require mouse down gates the pull",
+			still && moved, "still " + still + " moved " + moved);
+
+		// TargetFilter: a zombie is not a valid target when hostiles are off
+		module(AimAssist.class, m ->
+		{
+			set(m, "Require mouse down", false);
+			set(m, "Hostiles", false);
+		});
+		yawAt(35);
+		ctx.waitTicks(20);
+		pass("AimAssist: TargetFilter rejects the zombie",
+			Math.abs(Mth.wrapDegrees(yaw() - 35)) < 2, "yaw " + yaw());
+		module(AimAssist.class, m -> set(m, "Hostiles", true));
+
+		// vertical: off leaves pitch alone, on pulls it up to the target
+		arena("diamond_sword");
+		cmd("summon zombie 0.5 -56 3.2 {NoAI:1b,NoGravity:1b,"
+			+ "Rotation:[180f,0f],PersistenceRequired:1b}");
+		ctx.waitTicks(5);
+		module(AimAssist.class, m ->
+		{
+			set(m, "Aim vertically", false);
+			set(m, "Max angle", 90.0);
+			set(m, "Distance", 8.0);
+		});
+		pitchAt(0);
+		ctx.waitTicks(25);
+		boolean flat = Math.abs(pitch()) < 2;
+		module(AimAssist.class, m ->
+		{
+			set(m, "Aim vertically", true);
+			set(m, "Vertical speed", 10.0);
+		});
+		ctx.waitTicks(30);
+		boolean up = pitch() < -10;
+		pass("AimAssist: vertical is off by default, works when on",
+			flat && up, "pitch flat " + flat + " up " + up + " at "
+				+ pitch());
+
+		module(AimAssist.class, m -> m.setEnabled(false));
+	}
+
+	private void yawAt(float yaw)
+	{
+		ctx.runOnClient(mc -> {
+			mc.player.setYRot(yaw);
+			mc.player.setXRot(0);
+		});
+		ctx.waitTick();
+	}
+
+	private void pitchAt(float pitch)
+	{
+		ctx.runOnClient(mc -> {
+			mc.player.setYRot(0);
+			mc.player.setXRot(pitch);
+		});
+		ctx.waitTick();
+	}
+
+	private float yaw()
+	{
+		return ctx.computeOnClient(mc -> mc.player.getYRot());
+	}
+
+	private float pitch()
+	{
+		return ctx.computeOnClient(mc -> mc.player.getXRot());
 	}
 
 	private void testJumpReset()

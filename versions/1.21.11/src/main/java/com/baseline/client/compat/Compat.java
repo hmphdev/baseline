@@ -122,4 +122,18 @@ public final class Compat
 			slot, 0, net.minecraft.world.inventory.ClickType.QUICK_MOVE,
 			mc.player);
 	}
+
+	/**
+	 * Swaps the item in player-inventory menu slot {@code menuSlot} with the
+	 * offhand, the same click a player makes with the F key over a slot.
+	 */
+	public static void swapOffhand(int menuSlot)
+	{
+		Minecraft mc = Minecraft.getInstance();
+		LocalPlayer p = mc.player;
+		if(p == null || mc.gameMode == null)
+			return;
+		mc.gameMode.handleInventoryMouseClick(p.inventoryMenu.containerId, menuSlot, 40,
+			net.minecraft.world.inventory.ClickType.SWAP, p);
+	}
 }

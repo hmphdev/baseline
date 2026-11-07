@@ -51,6 +51,11 @@ public final class Baseline implements ClientModInitializer
 		
 		// world overlays first: the module list stays on top
 		Compat.registerHud("esp", new com.baseline.client.render.EspHud()::paint);
+		Compat.registerHud("widgets", c -> {
+			for(com.baseline.client.module.Module m : modules.all())
+				if(m instanceof com.baseline.client.render.HudWidgetModule w)
+					w.paint(c);
+		});
 		Compat.registerHud("module_list", new ModuleListHud(modules)::paint);
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> config.save());
 	}

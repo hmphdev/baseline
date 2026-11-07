@@ -47,8 +47,9 @@ public final class HitSelect extends Module
 		Entity entity = hit.getEntity();
 		if(!(entity instanceof LivingEntity target) || target.isDeadOrDying())
 			return;
-		// 20 ticks of invulnerability, but a new hit is allowed from 10 on
-		if(target.invulnerableTime <= 10)
+		// hurtTime runs exactly while new hits are still blocked
+		// shortcut: a stronger follow-up can still land in that window; this drops it too
+		if(target.hurtTime <= 0)
 			return;
 		if(ThreadLocalRandom.current().nextDouble(100) >= chance.value())
 			return;

@@ -63,7 +63,6 @@ public final class WTap extends Module
 	@Override
 	protected void onDisable()
 	{
-		releaseAt = -1;
 		restore();
 	}
 
@@ -73,7 +72,7 @@ public final class WTap extends Module
 			return;
 		if(!(target instanceof LivingEntity living) || living.isDeadOrDying())
 			return;
-		if(selectHits.on() && living.invulnerableTime > 10)
+		if(selectHits.on() && living.hurtTime > 0)
 			return;
 		if(ThreadLocalRandom.current().nextDouble(100) >= chance.value())
 			return;
@@ -109,6 +108,7 @@ public final class WTap extends Module
 	 */
 	private void restore()
 	{
+		releaseAt = -1;
 		rePressAt = -1;
 		if(!released)
 			return;

@@ -23,6 +23,32 @@ public final class Events
 		{}
 	}
 	
+	/**
+	 * Fired once per frame, before vanilla applies the accumulated mouse
+	 * movement. Adding to it is the same as moving a real mouse this frame.
+	 */
+	public static final class MouseTurn
+	{
+		private double dx;
+		private double dy;
+
+		public void add(double dx, double dy)
+		{
+			this.dx += dx;
+			this.dy += dy;
+		}
+
+		public double dx()
+		{
+			return dx;
+		}
+
+		public double dy()
+		{
+			return dy;
+		}
+	}
+
 	/** End of the client tick. */
 	public static final class TickEnd
 	{
