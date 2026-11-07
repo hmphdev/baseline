@@ -10,7 +10,9 @@
 		"MinecraftInvoker",
 		"MinecraftMixin",
 		"MouseHandlerMixin",
-		"MultiPlayerGameModeMixin"
+		"MultiPlayerGameModeMixin",
+		"OptionInstanceAccessor",
+		"RenderSectionRegionMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -54,8 +54,12 @@ matrices the world was drawn with. Entity ESPs can also use the game's own
 glow outline, visible through walls. ChestESP rescans loaded chunks twice a
 second instead of every frame.
 
-XRay outlines ores through walls. Normally it shows the ore blocks the
-server sent, which on Paper with anti-xray are mostly hidden or fake. With
+XRay shows ores through walls. Normally it redraws the world with only the
+ore blocks the server sent (the chunk mesher is told everything else is air,
+so the ores are real cached geometry and the cost does not grow with their
+number) and turns on fullbright; the player's gamma is put back on disable.
+On Paper with anti-xray the ore blocks the server sent are mostly hidden or
+fake. With
 **World seed** on it ignores them and re-runs vanilla's ore generation for
 each chunk from the seed (typed in, or your own singleplayer world's):
 - Ore features use vanilla's own worldgen data and placement code, in

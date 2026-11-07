@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.baseline.client.event.Events;
+import com.baseline.client.mixin.OptionInstanceAccessor;
 import com.baseline.client.render.EspModule;
 import com.baseline.client.render.EspTarget;
 import com.baseline.client.setting.Choice;
@@ -18,6 +19,7 @@ import com.baseline.client.xray.OreSim;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -27,8 +29,11 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Shows ores through walls.
  *
- * Normal mode outlines the ore blocks the server sent. Servers with
- * anti-xray (Paper) hide most of them, or mix in fake ones.
+ * Normal mode redraws the world with only the ore blocks the server sent:
+ * the chunk mesher is told every other block is air ({@link #override}), so
+ * the ores are real, cached geometry with no per-frame cost that grows with
+ * their number. Servers with anti-xray (Paper) hide most of them, or mix in
+ * fake ones.
  *
  * World seed mode doesn't trust the server's blocks at all: with the
  * world's seed it re-runs vanilla's ore generation for each chunk
@@ -88,15 +93,23 @@ public final class XRay extends EspModule
 	}
 	private final Slider range = add(new Slider("Range",
 		"Furthest ore to show, in blocks. Larger ranges do more work.", 48, 16,
-		128, 16));
+		128, 16)).visibleWhen(seedMode::on);
 	private final Slider limit = add(new Slider("Max shown",
-		"Only the nearest this many ores are drawn.", 300, 50, 1000, 50));
+		"Only the nearest this many ores are drawn.", 300, 50, 1000, 50))
+		.visibleWhen(seedMode::on);
 	private final Choice<Style> style = add(new Choice<>("Style",
 		"Box: a frame drawn on screen. Tracers: a line from the middle of the"
 			+ " screen to each one.",
-		Style.BOX));
+		Style.BOX)).visibleWhen(seedMode::on);
 	private final Toggle fill = add(new Toggle("Fill",
-		"Tint the inside of each box.", true));
+		"Tint the inside of each box.", true)).visibleWhen(seedMode::on);
+
+	/** The enabled XRay, read by the mesher threads. */
+	private static volatile XRay active;
+	/** Gamma to put back on disable, null while fullbright is off. */
+	private Double savedGamma;
+	/** Mode and ore toggles at the last repaint, to repaint on a change. */
+	private int paintedFor = -1;
 
 	/** Per chunk: ores from the seed (seed mode) or from the scan. */
 	private final Long2ObjectOpenHashMap<OreSim.ChunkOres> chunks =
@@ -141,13 +154,93 @@ public final class XRay extends EspModule
 	{
 		if(seedMode.on())
 			OreSim.load();
+		active = this;
+		fullbright(true);
+		paintedFor = -1;
 		listen(Events.TickEnd.class, e -> update());
 	}
 
 	@Override
 	protected void onDisable()
 	{
+		active = null;
+		fullbright(false);
+		repaint();
 		clear();
+	}
+
+	/**
+	 * What the chunk mesher should see at {@code pos}: null for the real
+	 * block, otherwise the block to draw instead. Called from the mesher's
+	 * worker threads, so it only reads settings. World seed mode keeps its
+	 * box overlay and leaves the world alone.
+	 */
+	public static BlockState override(BlockState real, BlockPos pos)
+	{
+		XRay x = active;
+		return x == null || x.seedMode.on() ? null : x.decide(real);
+	}
+
+	private BlockState decide(BlockState real)
+	{
+		OreKind k = OreKind.of(real);
+		if(k != null && show.get(k).on())
+			return null;
+		return Blocks.AIR.defaultBlockState();
+	}
+
+	/** True while the module is on (the mesher hides fluids then). */
+	public static boolean active()
+	{
+		XRay x = active;
+		return x != null && !x.seedMode.on();
+	}
+
+	/** Puts the player's own gamma back (game is closing). */
+	public static void restoreGamma()
+	{
+		XRay x = active;
+		if(x != null)
+			x.fullbright(false);
+	}
+
+	@SuppressWarnings("unchecked")
+	private void fullbright(boolean on)
+	{
+		var gamma = mc.options.gamma();
+		if(on)
+		{
+			if(savedGamma == null)
+				savedGamma = gamma.get();
+			((OptionInstanceAccessor<Double>)(Object)gamma)
+				.baseline$setValue(10.0);
+		}else if(savedGamma != null)
+		{
+			gamma.set(savedGamma);
+			savedGamma = null;
+		}
+	}
+
+	/** Rebuilds every loaded section so it is meshed with the new rules. */
+	private void repaint()
+	{
+		ClientLevel level = mc.level;
+		if(level == null || mc.player == null)
+			return;
+		int r = mc.options.renderDistance().get() + 2;
+		int sx = mc.player.getBlockX() >> 4, sz = mc.player.getBlockZ() >> 4;
+		level.setSectionRangeDirty(sx - r, level.getMinSectionY(), sz - r,
+			sx + r, level.getMaxSectionY(), sz + r);
+	}
+
+	/** Changes with the mode and the enabled ores. */
+	private int paintKey()
+	{
+		int key = seedMode.on() ? 1 : 0;
+		for(OreKind k : OreKind.values())
+			if(show.get(k).on())
+				key |= 2 << k.ordinal();
+		return key;
 	}
 
 	private void clear()
@@ -176,7 +269,7 @@ public final class XRay extends EspModule
 			if(mc.level != null && !OreSim.supports(mc.level.dimension()))
 				return "n/a here";
 		}
-		return String.valueOf(shown.size());
+		return seedMode.on() ? String.valueOf(shown.size()) : null;
 	}
 
 	/** Number of ore boxes currently drawn (for tests). */
@@ -262,6 +355,12 @@ public final class XRay extends EspModule
 			cachedFor = null;
 			return;
 		}
+		int paint = paintKey();
+		if(paint != paintedFor)
+		{
+			paintedFor = paint;
+			repaint();
+		}
 		boolean useSeed = seedMode.on();
 		Long s = useSeed ? seedValue() : null;
 		if(level != cachedFor || useSeed != cachedMode
@@ -315,7 +414,8 @@ public final class XRay extends EspModule
 		if(useSeed && OreSim.hasVeins(level.dimension()))
 			updateVeins(level, s, pcx, pcz, r);
 		
-		if(tick % REFRESH_TICKS == 0)
+		// normal mode draws the world itself, so there are no boxes to build
+		if(useSeed && tick % REFRESH_TICKS == 0)
 			refresh(level, pcx, pcz, r, useSeed);
 	}
 
@@ -505,6 +605,8 @@ public final class XRay extends EspModule
 	@Override
 	public void collect(float partialTick, List<EspTarget> out)
 	{
+		if(!seedMode.on())
+			return;
 		boolean filled = fill.on();
 		boolean tracers = style.is(Style.BOX_TRACERS);
 		if(filled != shownFill || tracers != shownTracers)

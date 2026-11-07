@@ -1960,6 +1960,18 @@ public final class BaselineClientTest implements FabricClientGameTest
 				np[0].equals(np[1]) && Integer.parseInt(np[0]) > 0,
 				"found " + np[0] + ", chunk has " + np[1] + ", drawing "
 					+ np[3]);
+			// the mesher is told plain blocks are air, ores stay as they are
+			boolean hides = ctx.computeOnClient(mc ->
+				XRay.override(net.minecraft.world.level.block.Blocks.STONE
+					.defaultBlockState(), BlockPos.ZERO)
+					.is(net.minecraft.world.level.block.Blocks.AIR)
+				&& XRay.override(net.minecraft.world.level.block.Blocks
+					.DIAMOND_ORE.defaultBlockState(), BlockPos.ZERO) == null);
+			pass("XRay: hides plain blocks, keeps ores", hides,
+				"stone becomes air, diamond ore stays");
+			boolean bright = ctx.computeOnClient(mc ->
+				mc.options.gamma().get() > 1.0);
+			pass("XRay: fullbright while on", bright, "gamma above 1");
 			
 			// --- seed mode: rebuild the ores from the seed
 			module(XRay.class, x -> {
@@ -2049,6 +2061,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 						+ after);
 			}
 			module(XRay.class, x -> x.setEnabled(false));
+			boolean restored = ctx.computeOnClient(mc ->
+				mc.options.gamma().get() <= 1.0 && !XRay.active());
+			pass("XRay: gamma restored on disable", restored,
+				"gamma back to normal");
 		}finally
 		{
 			ctx.runOnClient(mc -> mc.options.renderDistance().set(2));

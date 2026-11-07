@@ -57,7 +57,11 @@ public final class Baseline implements ClientModInitializer
 					w.paint(c);
 		});
 		Compat.registerHud("module_list", new ModuleListHud(modules)::paint);
-		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> config.save());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
+			// fullbright must not end up in options.txt
+			com.baseline.client.modules.XRay.restoreGamma();
+			config.save();
+		});
 	}
 	
 	public static EventBus events()
