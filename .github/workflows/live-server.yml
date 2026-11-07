@@ -108,9 +108,18 @@ jobs:
           done
           ADDR=$(grep -o 'bore.pub:[0-9]*' bore.log | head -1)
           [ -n "$ADDR" ] || { cat bore.log; exit 1; }
-          echo "### Join \`$ADDR\` as \`$PLAYER\` (op)" >> "$GITHUB_STEP_SUMMARY"
-          echo "server up at $ADDR"
-          curl -s -m 10 -d "$ADDR" 'https://ntfy.sh/baseline-live-hebei77' >/dev/null || true
+          # a second tunnel for RCON, so commands work without op
+          ./bore local 25575 --to bore.pub > bore-rcon.log 2>&1 &
+          for i in $(seq 1 30); do
+            grep -q 'listening at' bore-rcon.log && break
+            sleep 1
+          done
+          RCON_ADDR=$(grep -o 'bore.pub:[0-9]*' bore-rcon.log | head -1)
+          [ -n "$RCON_ADDR" ] || { cat bore-rcon.log; exit 1; }
+          echo "### Join \`$ADDR\` as \`$PLAYER\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### RCON \`$RCON_ADDR\` password \`live\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "server up at $ADDR, rcon at $RCON_ADDR"
+          curl -s -m 10 -d "game $ADDR rcon $RCON_ADDR" 'https://ntfy.sh/baseline-live-hebei77' >/dev/null || true
           PAT='failed.*\(x[0-9]+\)|\[Vulcan\].* failed '
           echo 0 > alerts.count
           end=$(( $(date +%s) + MINUTES * 60 ))
