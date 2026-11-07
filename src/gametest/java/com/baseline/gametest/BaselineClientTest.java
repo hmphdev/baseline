@@ -950,7 +950,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 		// Grim's MultiActionsC here; the vanilla offhand packet is not.
 		ctx.runOnClient(mc -> mc.options.keyUp.setDown(true));
 		ctx.waitTicks(4);
-		cmd("damage @a 100");
+		cmd("damage @p 100");
 		ctx.waitTicks(10);
 		boolean moving = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
 		ctx.runOnClient(mc -> mc.options.keyUp.setDown(false));
