@@ -128,6 +128,16 @@ jobs:
           BASELINE_FPS: '15'
           GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
         run: ./scripts/test-all.sh
+      - name: AutoTotem against Grim
+        env:
+          BASELINE_SERVER: 127.0.0.1:25565
+          BASELINE_RCON_PASSWORD: test
+          BASELINE_ONLY: autototem
+          VERSIONS: 1.21.11
+          JOBS: '1'
+          BASELINE_FPS: '15'
+          GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
+        run: ./scripts/test-all.sh
       - name: Fail on Grim alerts
         if: always()
         run: |

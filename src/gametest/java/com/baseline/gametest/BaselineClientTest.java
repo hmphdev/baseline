@@ -8,6 +8,7 @@ import com.baseline.client.Baseline;
 import com.baseline.client.gui.ClickGui;
 import com.baseline.client.module.Module;
 import com.baseline.client.modules.AimAssist;
+import com.baseline.client.modules.AutoTotem;
 import com.baseline.client.modules.AttributeSwap;
 import com.baseline.client.modules.HitSelect;
 import com.baseline.client.modules.JumpReset;
@@ -167,6 +168,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testAimAssist();
 				return;
 			}
+			if("autototem".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testAutoTotem();
+				return;
+			}
 			testTBotAlone();
 			testTBotSpeed();
 			testTargetFilter();
@@ -261,6 +267,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 			if("aim".equals(only))
 			{
 				testAimAssist();
+				return;
+			}
+			if("autototem".equals(only))
+			{
+				testAutoTotem();
 				return;
 			}
 			if(only == null || only.contains("combat"))
@@ -914,6 +925,41 @@ public final class BaselineClientTest implements FabricClientGameTest
 				+ pitch());
 
 		module(AimAssist.class, m -> m.setEnabled(false));
+	}
+
+	private void testAutoTotem()
+	{
+		arena("diamond_sword");
+		module(AutoTotem.class, m ->
+		{
+			m.setEnabled(true);
+			choice(m, "Mode", "ALWAYS");
+			set(m, "Delay", 2.0);
+			set(m, "Replace offhand", true);
+			set(m, "Hotbar only", false);
+		});
+		cmd("effect clear @a");
+		cmd("give @a totem_of_undying 8");
+		ctx.waitTicks(20);
+		pass("AutoTotem: fills an empty offhand", totemOffhand());
+
+		// A fatal hit while walking. The old menu-click swap is cancelled by
+		// Grim's MultiActionsC here; the vanilla offhand packet is not.
+		ctx.runOnClient(mc -> mc.options.keyUp.setDown(true));
+		ctx.waitTicks(4);
+		cmd("damage @a 100");
+		ctx.waitTicks(10);
+		boolean moving = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
+		ctx.runOnClient(mc -> mc.options.keyUp.setDown(false));
+		pass("AutoTotem: refills while walking", moving && totemOffhand());
+
+		module(AutoTotem.class, m -> m.setEnabled(false));
+	}
+
+	private boolean totemOffhand()
+	{
+		return ctx.computeOnClient(
+			mc -> mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING));
 	}
 
 	private void yawAt(float yaw)
