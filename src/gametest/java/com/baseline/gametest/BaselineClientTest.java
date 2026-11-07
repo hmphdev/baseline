@@ -402,9 +402,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 		});
 		defaults();
 		double cps = clicks / seconds;
-		pass("TBot speed: CPS mode clicks at the set rate", cps >= 8.4
+		// a click can only land on a client tick, and CI clients tick below
+		// 20, so 9 CPS quantises to one click per 2 ticks (8.4 at 16.8 TPS)
+		double tps = 100 / seconds;
+		double floor = Math.max(7.5, 9.0 * tps / 20.0 - 0.3);
+		pass("TBot speed: CPS mode clicks at the set rate", cps >= floor
 			&& cps <= 9.6, String.format(java.util.Locale.ROOT,
-				"%.1f CPS for 9 set", cps));
+				"%.1f CPS for 9 set at %.1f TPS", cps, tps));
 	}
 	
 	/**

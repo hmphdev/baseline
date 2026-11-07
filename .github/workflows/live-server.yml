@@ -1,9 +1,10 @@
 name: Live server
 
-# Manual only: hosts a Paper server (optionally with GrimAC) and exposes it
-# through a public tunnel, because Actions runners have no inbound ports.
-# The address is posted to ntfy.sh/baseline-live-hebei77 and printed in the
-# job log; join it and play. The job dies when the time runs out (a runner's
+# Manual only: hosts a Paper server (GrimAC and/or Vulcan, your pick) and
+# exposes it through a public tunnel, because Actions runners have no inbound
+# ports. The address is posted to ntfy.sh/baseline-live-hebei77 and printed in
+# the job log; join it and play. Anticheat flags are streamed to the same ntfy
+# topic while the job runs. The job dies when the time runs out (a runner's
 # hard limit is 6 hours).
 
 on:
@@ -16,7 +17,11 @@ on:
         description: Player name to op and whitelist
         default: hilol
       grim:
-        description: Install GrimAC 2.3.74
+        description: Install GrimAC 2.3.74 (strict profile is not applied here)
+        type: boolean
+        default: false
+      vulcan:
+        description: Install Vulcan 2.9.7.28 + PacketEvents (CI config)
         type: boolean
         default: true
 
@@ -33,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -44,7 +50,9 @@ jobs:
         env:
           PLAYER: ${{ inputs.player }}
           GRIM: ${{ inputs.grim }}
+          VULCAN: ${{ inputs.vulcan }}
           MINUTES: ${{ inputs.minutes }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p server/plugins
           curl -sSL -o server/paper.jar 'https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar'
@@ -90,14 +98,21 @@ jobs:
           echo "### Join \`$ADDR\` as \`$PLAYER\` (op)" >> "$GITHUB_STEP_SUMMARY"
           echo "server up at $ADDR"
           curl -s -m 10 -d "$ADDR" 'https://ntfy.sh/baseline-live-hebei77' >/dev/null || true
+          PAT='failed.*\(x[0-9]+\)|\[Vulcan\].* failed '
+          echo 0 > alerts.count
           end=$(( $(date +%s) + MINUTES * 60 ))
           while [ "$(date +%s)" -lt "$end" ]; do
             sleep 30
-            alerts=$(grep -aE 'failed.*\(x[0-9]+\)' server/logs/latest.log 2>/dev/null | tail -5)
-            if [ -n "$alerts" ]; then
-              echo "$alerts"
-              echo "$alerts" >> "$GITHUB_STEP_SUMMARY"
+            total=$(grep -acE "$PAT" server/logs/latest.log 2>/dev/null || true)
+            posted=$(cat alerts.count)
+            if [ "$total" -gt "$posted" ]; then
+              grep -aE "$PAT" server/logs/latest.log | tail -n +$((posted + 1)) \
+              | while IFS= read -r line; do
+                  echo "$line"
+                  curl -s -m 10 -d "$line" 'https://ntfy.sh/baseline-live-hebei77' >/dev/null || true
+                done
+              echo "$total" > alerts.count
             fi
           done
-          echo '--- Grim alerts ---' >> "$GITHUB_STEP_SUMMARY"
-          grep -aE 'failed.*\(x[0-9]+\)' server/logs/latest.log 2>/dev/null | tail -50 >> "$GITHUB_STEP_SUMMARY" || echo none >> "$GITHUB_STEP_SUMMARY"
+          echo '--- anticheat alerts ---' >> "$GITHUB_STEP_SUMMARY"
+          grep -aE "$PAT" server/logs/latest.log 2>/dev/null | tail -50 >> "$GITHUB_STEP_SUMMARY" || echo none >> "$GITHUB_STEP_SUMMARY"
