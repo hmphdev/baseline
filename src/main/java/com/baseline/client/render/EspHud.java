@@ -96,9 +96,9 @@ public final class EspHud
 		
 		if(t.fill())
 			c.fill(x1, y1, x2, y2, Theme.alpha(t.color(), 0x30));
-		c.outline(x1 - 1, y1 - 1, x2 + 1, y2 + 1, 0x90000000);
+		// one frame, not three nested 1px halos: a third of the render
+		// states per box, and the box reads the same at any size
 		c.outline(x1, y1, x2, y2, color);
-		c.outline(x1 + 1, y1 + 1, x2 - 1, y2 - 1, 0x50000000);
 		
 		if(t.health() >= 0)
 		{

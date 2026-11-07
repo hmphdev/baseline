@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Shows ores through walls.
@@ -97,9 +98,6 @@ public final class XRay extends EspModule
 	private final Toggle fill = add(new Toggle("Fill",
 		"Tint the inside of each box.", true));
 
-	private record Shown(AABB box, int color)
-	{}
-
 	/** Per chunk: ores from the seed (seed mode) or from the scan. */
 	private final Long2ObjectOpenHashMap<OreSim.ChunkOres> chunks =
 		new Long2ObjectOpenHashMap<>();
@@ -122,7 +120,10 @@ public final class XRay extends EspModule
 			t.setPriority(Thread.MIN_PRIORITY);
 			return t;
 		});
-	private List<Shown> shown = List.of();
+	/** Nearest ores, boxed once per refresh and reused every frame. */
+	private List<EspTarget> shown = List.of();
+	private boolean shownFill;
+	private boolean shownTracers;
 	private ClientLevel cachedFor;
 	private Long cachedSeed;
 	private boolean cachedMode;
@@ -200,7 +201,7 @@ public final class XRay extends EspModule
 	public boolean isShown(BlockPos pos)
 	{
 		AABB box = new AABB(pos);
-		for(Shown s : shown)
+		for(EspTarget s : shown)
 			if(s.box().equals(box))
 				return true;
 		return false;
@@ -451,6 +452,8 @@ public final class XRay extends EspModule
 			shown = List.of();
 			return;
 		}
+		boolean filled = fill.on();
+		boolean tracers = style.is(Style.BOX_TRACERS);
 		double px = mc.player.getX(), py = mc.player.getEyeY(),
 			pz = mc.player.getZ();
 		double max = range.value() * range.value();
@@ -485,24 +488,54 @@ public final class XRay extends EspModule
 		found.sort((a, b) -> Double.compare(Double.longBitsToDouble(a[1]),
 			Double.longBitsToDouble(b[1])));
 		int n = Math.min(found.size(), limit.intValue());
-		List<Shown> out = new ArrayList<>(n);
+		List<EspTarget> out = new ArrayList<>(n);
 		OreKind[] kinds = OreKind.values();
 		for(int i = 0; i < n; i++)
 		{
 			long[] f = found.get(i);
-			out.add(new Shown(new AABB(BlockPos.of(f[0])),
-				kinds[(int)f[2]].color));
+			out.add(new EspTarget(new AABB(BlockPos.of(f[0])),
+				kinds[(int)f[2]].color, null, -1, true, filled, tracers,
+				Double.longBitsToDouble(f[1])));
 		}
 		shown = out;
+		shownFill = filled;
+		shownTracers = tracers;
 	}
 
 	@Override
 	public void collect(float partialTick, List<EspTarget> out)
 	{
+		boolean filled = fill.on();
 		boolean tracers = style.is(Style.BOX_TRACERS);
-		for(Shown s : shown)
-			out.add(new EspTarget(s.box(), s.color(), null, -1, true,
-				fill.on(), tracers));
+		if(filled != shownFill || tracers != shownTracers)
+		{
+			// a setting changed between refreshes: rebox the cached ores
+			List<EspTarget> rebuilt = new ArrayList<>(shown.size());
+			for(EspTarget t : shown)
+				rebuilt.add(new EspTarget(t.box(), t.color(), null, -1, true,
+					filled, tracers, t.distSq()));
+			shown = rebuilt;
+			shownFill = filled;
+			shownTracers = tracers;
+		}
+		if(mc.player == null)
+		{
+			out.addAll(shown);
+			return;
+		}
+		// Cheap frustum cull. The wide margin covers a third-person camera
+		// and a box straddling the view plane; only clearly behind is dropped.
+		Vec3 eye = mc.player.getEyePosition(partialTick);
+		Vec3 look = mc.player.getViewVector(partialTick);
+		for(EspTarget t : shown)
+		{
+			AABB b = t.box();
+			double dx = (b.minX + b.maxX) * 0.5 - eye.x;
+			double dy = (b.minY + b.maxY) * 0.5 - eye.y;
+			double dz = (b.minZ + b.maxZ) * 0.5 - eye.z;
+			if(dx * look.x + dy * look.y + dz * look.z > -4.0)
+				out.add(t);
+		}
 	}
 
 	private static long chunkKey(int x, int z)
