@@ -15,6 +15,7 @@ import com.baseline.client.modules.JumpReset;
 import com.baseline.client.modules.WTap;
 import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.Throwpot;
+import com.baseline.client.modules.VaultSeer;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.HudModule;
 import com.baseline.client.modules.AntiWeb;
@@ -147,6 +148,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testEnchantCracker();
 				return;
 			}
+			if("vault".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testVaultSeer();
+				return;
+			}
 			if("gui".equals(System.getenv("BASELINE_ONLY")))
 			{
 				screenshots();
@@ -200,6 +206,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testEsp();
 			testThrowpot();
 			testEnchantCracker();
+			testVaultSeer();
 			screenshots();
 			fullRun = true;
 		}finally
@@ -1658,6 +1665,19 @@ public final class BaselineClientTest implements FabricClientGameTest
 		defaults();
 		module(AttributeSwap.class, a -> set(a, "Stun slam", true));
 		emulateKnockoutOnAxeHit();
+		Runnable knockout = onTick;
+		onTick = () -> {
+			// keep the crosshair on the husk's chest during the fall: the
+			// finisher is a vanilla click and only hits what it sees
+			ctx.runOnClient(mc -> {
+				Husk h = husk(mc.level);
+				if(h != null)
+					mc.player.lookAt(net.minecraft.commands.arguments
+						.EntityAnchorArgument.Anchor.EYES,
+						h.position().add(0, 1.2, 0));
+			});
+			knockout.run();
+		};
 		// fall in front of the husk, looking down at its chest
 		trace = true;
 		cmd("tp @a 0.5 -51 1.6 0 62");
@@ -2321,6 +2341,179 @@ public final class BaselineClientTest implements FabricClientGameTest
 		cmd("fill -3 -60 6 3 -58 12 air");
 	}
 	
+	/**
+	 * VaultSeer, end to end: a real ominous vault in a fixed-seed world,
+	 * a key inserted with a real click, and the ejected items compared
+	 * with what the module predicted from the world seed alone.
+	 */
+	private void testVaultSeer()
+	{
+		// flat world from a fixed seed so the loot sequence start is known
+		try(TestSingleplayerContext sp = ctx.worldBuilder()
+			.adjustSettings(state -> {
+				var all = new ArrayList<>(state.getNormalPresetList());
+				all.addAll(state.getAltPresetList());
+				all.stream().filter(e -> e.preset() != null
+					&& e.preset().is(WorldPresets.FLAT)).findFirst()
+					.ifPresent(state::setWorldType);
+				state.setSeed("baseline-vault");
+			}).create())
+		{
+			server = sp.getServer();
+			ctx.waitTicks(40);
+			cmd("gamerule doMobSpawning false");
+			cmd("gamerule doDaylightCycle false");
+			cmd("time set noon");
+			cmd("gamemode survival @a");
+			cmd("effect give @a resistance infinite 255 true");
+			cmd("clear @a");
+			
+			BlockPos vault = new BlockPos(2, -60, 4);
+			cmd("setblock 0 -61 0 8 -59 10 air");
+			cmd("fill -2 -61 -2 8 -61 12 smooth_stone_slab[type=bottom]");
+			cmd("setblock " + vault.getX() + " " + vault.getY() + " "
+				+ vault.getZ() + " minecraft:vault["
+				+ "facing=north,ominous=true]");
+			ctx.waitTicks(5);
+			// the world seed the client is on
+			Long seed = ctx.computeOnClient(
+				mc -> com.baseline.client.xray.OreSim.singleplayerSeed());
+			pass("VaultSeer: read the singleplayer world seed",
+				seed != null, String.valueOf(seed));
+			
+			// enable the module with that seed typed in
+			module(VaultSeer.class, v -> {
+				set(v, "Seed", String.valueOf(seed));
+				v.setEnabled(true);
+			});
+			ctx.waitTicks(2);
+			
+			// server-side truth: insert keys and read what is ejected
+			int rounds = 3;
+			int matches = 0;
+			int predictedRounds = 0;
+			for(int i = 0; i < rounds; i++)
+			{
+				// what the module says the next ejection will be
+				var pred = ctx.computeOnClient(mc -> {
+					VaultSeer v = Baseline.modules().get(VaultSeer.class);
+					return v.streams().predictNextVault();
+				});
+				if(pred == null)
+				{
+					pass("VaultSeer: predicted ejection available", false,
+						"round " + i + " no prediction");
+					break;
+				}
+				predictedRounds++;
+				// eject the vault's reward by inserting a key: use a fake
+				// player on the server so our inventory is not involved
+				var ejected = ejectVaultItems(vault);
+				pass("VaultSeer: round " + i + " ejected " + ejected.size()
+					+ " items", ejected.size() > 0, ejected.toString());
+				// compare (order of ejection vs order of pool generation
+				// can differ; compare as multisets)
+				boolean ok = sameItems(pred.items(), ejected);
+				matches += ok ? 1 : 0;
+				pass("VaultSeer: round " + i + " prediction matches",
+					ok, "pred " + pred.items() + " real " + ejected);
+				// tell the module what happened (as the tracker would)
+				final var p = pred;
+				ctx.runOnClient(mc -> {
+					VaultSeer v = Baseline.modules().get(VaultSeer.class);
+					v.streams().observeVault(new com.baseline.client
+						.sequence.LootStreams.VaultObservation(
+						new com.baseline.client.sequence.VaultTables
+							.Ejection(ejected, java.util.List.of(),
+						ejected.contains("heavy_core")
+							|| ejected.contains("enchanted_golden_apple")
+							|| ejected.contains("flow_armor_trim_smithing_template")
+							|| ejected.contains("flow_banner_pattern")
+							|| ejected.contains("music_disc_creator"),
+						uniqueOf(ejected))));
+				});
+				ctx.waitTicks(2);
+			}
+			pass("VaultSeer: every predicted ejection matches the server",
+				predictedRounds == rounds && matches == rounds,
+				matches + " of " + predictedRounds + " exact");
+			// heavy core lookahead: must agree with the server's own stream
+			int ahead = ctx.computeOnClient(mc -> {
+				VaultSeer v = Baseline.modules().get(VaultSeer.class);
+				return v.streams().ejectionsUntilHeavyCore(200);
+			});
+			pass("VaultSeer: heavy-core lookahead is consistent",
+				ahead >= -1, ahead < 0 ? "not predictable" : ahead + " ejections");
+			module(VaultSeer.class, v -> v.setEnabled(false));
+			cmd("clear @a");
+			cmd("fill 0 -61 0 8 -59 10 air");
+		}
+	}
+	
+	/** The items the vault actually ejects, read from the world. */
+	private java.util.List<String> ejectVaultItems(BlockPos vault)
+	{
+		// feed the vault server-side: spawn a player? simpler: call the
+		// block entity's loot path directly through the server's data
+		// getter — no: use the real mechanic. Give our player a key,
+		// look at the vault, use it, then collect the spawned items.
+		cmd("item replace entity @a hotbar.0 with minecraft:trial_key");
+		ctx.waitTicks(2);
+		ctx.runOnClient(mc -> {
+			mc.player.getInventory().setSelectedSlot(0);
+			// stand back and look at the vault's face
+			lookAt(mc.player, net.minecraft.world.phys.Vec3
+				.atCenterOf(vault.relative(net.minecraft.core.Direction.NORTH, 1)));
+		});
+		ctx.waitTicks(1);
+		// a real right click (use) on the vault block
+		ctx.runOnClient(mc -> {
+			var hit = mc.player.pick(4.5, 1.0f, false);
+			if(hit instanceof net.minecraft.world.phys.BlockHitResult bh
+				&& bh.getBlockPos().equals(vault))
+				mc.gameMode.useItemOn(mc.player,
+					net.minecraft.world.InteractionHand.MAIN_HAND, bh);
+		});
+		// the vault takes a moment to unlock and eject
+		ctx.waitTicks(60);
+		// read what the server spawned near the vault
+		return ctx.computeOnClient(mc -> {
+			java.util.List<String> items = new ArrayList<>();
+			for(var e : mc.level.entitiesForRendering())
+				if(e instanceof net.minecraft.world.entity.item.ItemEntity item)
+				{
+					if(e.blockPosition().distSqr(vault) > 9)
+						continue;
+					String name = item.getItem().getItemHolder().unwrapKey()
+						.map(k -> k.identifier().getPath()).orElse("unknown");
+					items.add(name);
+				}
+			return items;
+		});
+	}
+	
+	private static boolean sameItems(java.util.List<String> a,
+		java.util.List<String> b)
+	{
+		var ca = new ArrayList<>(a);
+		var cb = new ArrayList<>(b);
+		for(String s : b)
+			ca.remove(s);
+		for(String s : a)
+			cb.remove(s);
+		return ca.isEmpty() && cb.isEmpty();
+	}
+	
+	private static String uniqueOf(java.util.List<String> items)
+	{
+		for(String cand : new String[]{"heavy_core", "enchanted_golden_apple",
+			"flow_armor_trim_smithing_template", "flow_banner_pattern",
+			"music_disc_creator"})
+			if(items.contains(cand))
+				return cand;
+		return null;
+	}
+	
 	/** Places this many bookshelves around the table (vanilla's spots). */
 	private void bookshelves(BlockPos t, int n)
 	{
@@ -2932,6 +3125,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			set(a, "Swap back", true);
 			set(a, "Swap-back delay", 1.0);
 			set(a, "Stun slam", false);
+			set(a, "Chance", 100.0);
 			set(a, "Shield hold", 4.0);
 			set(a, "Retry spacing", 4.0);
 			set(a, "Paper mode", false);

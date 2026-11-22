@@ -75,6 +75,42 @@ jobs:
             versions/${{ matrix.version }}/build/run/clientGameTest/screenshots/
           if-no-files-found: warn
 
+  vault:
+    name: VaultSeer loot-sequence cracker (1.21.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Virtual display and software rendering
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb libgl1-mesa-dri
+      - name: Run the vault prediction tests
+        env:
+          VERSIONS: 1.21.11
+          JOBS: '1'
+          BASELINE_FPS: '15'
+          BASELINE_ONLY: vault
+          GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
+        run: ./scripts/test-all.sh
+      - name: Upload results, log and screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: vaultseer-1.21.11
+          path: |
+            build/test-all.log
+            versions/1.21.11/build/run/clientGameTest/baseline-results.txt
+            versions/1.21.11/build/run/clientGameTest/screenshots/
+          if-no-files-found: warn
+
   grim:
     name: GrimAC (Paper 1.21.11)
     runs-on: ubuntu-latest

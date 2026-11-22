@@ -22,6 +22,7 @@ import com.baseline.client.modules.ChestESP;
 import com.baseline.client.modules.ItemESP;
 import com.baseline.client.modules.MobESP;
 import com.baseline.client.modules.PlayerESP;
+import com.baseline.client.modules.VaultSeer;
 
 /**
  * The single place where features are registered. To add a module: create a
@@ -56,6 +57,7 @@ final class Modules
 		
 		// World
 		m.register(new EnchantCracker());
+		m.register(new VaultSeer());
 		
 		// Client
 		m.register(new HudModule());
