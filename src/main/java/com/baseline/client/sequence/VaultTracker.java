@@ -52,7 +52,7 @@ public final class VaultTracker
 	{
 		if(mc.level == null)
 			return;
-		int now = (int)mc.level.getGameTime();
+		int now = (int)mc.level.getLevelData().getGameTime();
 		// start a burst when a vault block within sight is in the
 		// ejecting state? simpler and version-proof: when a new item
 		// entity appears near a vault block.
@@ -162,8 +162,9 @@ public final class VaultTracker
 	{
 		// registry path without namespace ("heavy_core", not
 		// "minecraft:heavy_core") — the names VaultTables uses
-		return s.getItemHolder().unwrapKey()
-			.map(k -> k.identifier().getPath()).orElse("unknown");
+		var key = net.minecraft.core.registries.BuiltInRegistries.ITEM
+			.getKey(s.getItem());
+		return key == null ? "unknown" : key.getPath();
 	}
 	
 	/** Drains finished observations. */

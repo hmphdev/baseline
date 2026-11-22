@@ -2484,8 +2484,9 @@ public final class BaselineClientTest implements FabricClientGameTest
 				{
 					if(e.blockPosition().distSqr(vault) > 9)
 						continue;
-					String name = item.getItem().getItemHolder().unwrapKey()
-						.map(k -> k.identifier().getPath()).orElse("unknown");
+					var key = net.minecraft.core.registries.BuiltInRegistries
+						.ITEM.getKey(item.getItem());
+					String name = key == null ? "unknown" : key.getPath();
 					items.add(name);
 				}
 			return items;
