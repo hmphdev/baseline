@@ -149,7 +149,7 @@ jobs:
           EOF
           JAVA_BIN="${JAVA_HOME_21_X64:-$JAVA_HOME}/bin/java"
           start() {
-            (cd server && "$JAVA_BIN" -Xms1G -Xmx2G -Dpaper.explicit-flush=true -jar paper.jar --nogui > paper.log 2>&1 & echo $! > paper.pid)
+            (cd server && { "$JAVA_BIN" -Xms1G -Xmx2G -Dpaper.explicit-flush=true -jar paper.jar --nogui > paper.log 2>&1 & }; echo $! > paper.pid)
             for i in $(seq 1 120); do
               grep -q 'Done (' server/paper.log && return 0
               sleep 2
@@ -240,13 +240,19 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
       - name: Start Paper with Vulcan
+        if: env.VULCAN_SKIPPED != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p server/plugins
           curl -sSL -o server/paper.jar 'https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar'
           curl -sSL -o server/plugins/PacketEvents.jar 'https://github.com/retrooper/packetevents/releases/download/v2.14.0/packetevents-spigot-2.14.0.jar'
-          gh release download ac-vulcan --pattern 'Vulcan-*.jar' --output server/plugins/Vulcan.jar
+          if gh release download ac-vulcan --pattern 'Vulcan-*.jar' --output server/plugins/Vulcan.jar; then
+            echo "Vulcan jar downloaded"
+          else
+            echo "::notice::ac-vulcan release missing (paid plugin, not redistributable) - skipping Vulcan job"
+            echo "VULCAN_SKIPPED=1" >> "$GITHUB_ENV"
+          fi
           mkdir -p server/plugins/Vulcan
           cp ci/vulcan-config.yml server/plugins/Vulcan/config.yml
           printf 'eula=true\n' > server/eula.txt
@@ -272,6 +278,7 @@ jobs:
           grep -q 'Done (' server/paper.log || { tail -100 server/paper.log; exit 1; }
           grep -qi 'vulcan' server/paper.log || { tail -100 server/paper.log; exit 1; }
       - name: AimAssist against Vulcan
+        if: env.VULCAN_SKIPPED != '1'
         env:
           BASELINE_SERVER: 127.0.0.1:25565
           BASELINE_RCON_PASSWORD: test
@@ -282,6 +289,7 @@ jobs:
           GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
         run: ./scripts/test-all.sh
       - name: AutoTotem against Vulcan
+        if: env.VULCAN_SKIPPED != '1'
         env:
           BASELINE_SERVER: 127.0.0.1:25565
           BASELINE_RCON_PASSWORD: test
@@ -292,7 +300,7 @@ jobs:
           GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
         run: ./scripts/test-all.sh
       - name: Report Vulcan alerts
-        if: always()
+        if: always() && env.VULCAN_SKIPPED != '1'
         run: |
           hits=$(grep -nE '\[Vulcan\].* failed ' server/logs/latest.log || true)
           if [ -n "$hits" ]; then
