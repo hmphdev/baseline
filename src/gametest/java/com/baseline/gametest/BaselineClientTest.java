@@ -2546,7 +2546,9 @@ public final class BaselineClientTest implements FabricClientGameTest
 			var st = mc.level.getBlockState(vault);
 			for(var prop : st.getProperties())
 				if(prop.getName().equals("vault_state"))
-					return String.valueOf(st.getValue(prop));
+					// String.valueOf on the enum gives "EJECTING"; the
+					// serialized name is lowercase
+					return st.getValue(prop).toString().toLowerCase();
 			return st.toString();
 		});
 	}
