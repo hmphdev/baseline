@@ -2500,11 +2500,38 @@ public final class BaselineClientTest implements FabricClientGameTest
 		{
 			ctx.waitTicks(10);
 			java.util.List<String> now = scanVaultItems(vault);
+			log("poll " + i + " state=" + vaultState(vault)
+				+ " items=" + now + " allItems=" + allItemEntities());
 			if(now.size() == prev.size() && !now.isEmpty())
 				return now;
 			prev = now;
 		}
 		return prev;
+	}
+	
+	/** The vault's vault_state property, read client-side. */
+	private String vaultState(BlockPos vault)
+	{
+		return ctx.computeOnClient(mc -> {
+			var st = mc.level.getBlockState(vault);
+			for(var prop : st.getProperties())
+				if(prop.getName().equals("vault_state"))
+					return String.valueOf(st.getValue(prop));
+			return st.toString();
+		});
+	}
+	
+	/** All item entities the client knows about, with positions. */
+	private String allItemEntities()
+	{
+		return ctx.computeOnClient(mc -> {
+			StringBuilder b = new StringBuilder();
+			for(var e : mc.level.entitiesForRendering())
+				if(e instanceof net.minecraft.world.entity.item.ItemEntity item)
+					b.append('[').append(item.getItem().getItem())
+						.append('@').append(e.blockPosition()).append(']');
+			return b.toString();
+		});
 	}
 	
 	private java.util.List<String> scanVaultItems(BlockPos vault)
