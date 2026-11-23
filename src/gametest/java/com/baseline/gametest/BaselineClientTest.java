@@ -2485,6 +2485,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 				mc.gameMode.useItemOn(mc.player,
 					net.minecraft.world.InteractionHand.MAIN_HAND, bh);
 		});
+		// let the server process the click and unlock the vault (7
+		// ticks) before moving; teleporting too early races the
+		// interaction packet and the server rejects it as out of range
+		ctx.waitTicks(10);
 		// step away: the player standing by the vault merges/picks up
 		// the stacks; at distance every stack stays its own ItemEntity
 		cmd("tp @a 2.5 -60 12.5");
