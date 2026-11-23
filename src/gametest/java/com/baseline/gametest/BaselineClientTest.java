@@ -2489,6 +2489,10 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.waitTicks(2);
 		cmd("tp @a 2.5 -60 6.5 180 10");
 		ctx.waitTicks(3);
+		// a fresh vault ticks to ACTIVE only with a player inside the
+		// activation range; wait for it so the click is not rejected
+		for(int t = 0; t < 40 && !"active".equals(vaultState(vault)); t++)
+			ctx.waitTicks(2);
 		ctx.runOnClient(mc -> {
 			mc.player.getInventory().setSelectedSlot(0);
 			lookAt(mc.player, net.minecraft.world.phys.Vec3
@@ -2518,18 +2522,21 @@ public final class BaselineClientTest implements FabricClientGameTest
 		ctx.waitTicks(2);
 		// the vault unlocks after the click and then ejects one stack
 		// every few ticks: poll until the item count is stable
-		java.util.List<String> prev = scanVaultItems(vault);
-		for(int i = 0; i < 20; i++)
+		for(int i = 0; i < 40; i++)
 		{
-			ctx.waitTicks(10);
+			String st = vaultState(vault);
 			java.util.List<String> now = scanVaultItems(vault);
-			log("poll " + i + " state=" + vaultState(vault)
+			log("poll " + i + " state=" + st
 				+ " items=" + now + " allItems=" + allItemEntities());
-			if(now.size() == prev.size() && !now.isEmpty())
+			// ejecting state means more stacks are still queued; the
+			// vault only leaves ejecting after the last one has spawned
+			if(!"ejecting".equals(st) && !now.isEmpty())
 				return now;
-			prev = now;
+			if("inactive".equals(st) && i > 5 && now.isEmpty())
+				return now; // never unlocked - give up
+			ctx.waitTicks(5);
 		}
-		return prev;
+		return scanVaultItems(vault);
 	}
 	
 	/** The vault's vault_state property, read client-side. */
