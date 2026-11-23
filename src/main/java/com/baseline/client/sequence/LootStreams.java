@@ -155,7 +155,15 @@ public final class LootStreams
 	public VaultTables.Ejection predictNextVault()
 	{
 		if(vaultStream == null)
-			return null;
+		{
+			// with a seed but no observation yet the stream is fresh at
+			// its seed-derived start: predict the first ejection
+			if(!haveSeed)
+				return null;
+			XoRo fresh = XoRo.sequence(
+				"minecraft:chests/trial_chambers/reward_ominous", worldSeed);
+			return VaultTables.ejection(fresh, new ArrayList<>());
+		}
 		XoRo probe = new XoRo(vaultStream.lo(), vaultStream.hi());
 		return VaultTables.ejection(probe, new ArrayList<>());
 	}
@@ -166,9 +174,13 @@ public final class LootStreams
 	 */
 	public int ejectionsUntilHeavyCore(int lookahead)
 	{
-		if(vaultStream == null)
+		XoRo s = vaultStream != null ? vaultStream
+			: haveSeed ? XoRo.sequence(
+				"minecraft:chests/trial_chambers/reward_ominous", worldSeed)
+			: null;
+		if(s == null)
 			return -1;
-		XoRo probe = new XoRo(vaultStream.lo(), vaultStream.hi());
+		XoRo probe = new XoRo(s.lo(), s.hi());
 		for(int i = 0; i < lookahead; i++)
 		{
 			VaultTables.Ejection e =
@@ -185,9 +197,12 @@ public final class LootStreams
 	 */
 	public List<VaultTables.Ejection> lookahead(int n)
 	{
-		if(vaultStream == null)
+		if(vaultStream == null && !haveSeed)
 			return List.of();
-		XoRo probe = new XoRo(vaultStream.lo(), vaultStream.hi());
+		XoRo s = vaultStream != null ? vaultStream
+			: XoRo.sequence(
+				"minecraft:chests/trial_chambers/reward_ominous", worldSeed);
+		XoRo probe = new XoRo(s.lo(), s.hi());
 		List<VaultTables.Ejection> out = new ArrayList<>(n);
 		for(int i = 0; i < n; i++)
 			out.add(VaultTables.ejection(probe, new ArrayList<>()));
