@@ -2496,13 +2496,18 @@ public final class BaselineClientTest implements FabricClientGameTest
 		});
 		ctx.waitTicks(1);
 		// a real right click (use) on the vault block
-		ctx.runOnClient(mc -> {
+		String pickInfo = ctx.computeOnClient(mc -> {
 			var hit = mc.player.pick(4.5, 1.0f, false);
 			if(hit instanceof net.minecraft.world.phys.BlockHitResult bh
 				&& bh.getBlockPos().equals(vault))
-				mc.gameMode.useItemOn(mc.player,
+			{
+				var r = mc.gameMode.useItemOn(mc.player,
 					net.minecraft.world.InteractionHand.MAIN_HAND, bh);
+				return "click " + r + " at " + bh.getBlockPos();
+			}
+			return "pick missed: " + hit;
 		});
+		log(pickInfo);
 		// let the server process the click and unlock the vault (7
 		// ticks) before moving; teleporting too early races the
 		// interaction packet and the server rejects it as out of range
