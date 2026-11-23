@@ -2441,7 +2441,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 				});
 				ctx.waitTicks(2);
 				// clear this round's drops so the next starts clean
-				cmd("kill @e[type=item,distance=..6]");
+				cmd("kill @e[type=item,distance=..8]");
 				ctx.waitTicks(2);
 			}
 			pass("VaultSeer: every predicted ejection matches the server",
@@ -2485,15 +2485,32 @@ public final class BaselineClientTest implements FabricClientGameTest
 				mc.gameMode.useItemOn(mc.player,
 					net.minecraft.world.InteractionHand.MAIN_HAND, bh);
 		});
-		// the vault takes a moment to unlock and eject
-		ctx.waitTicks(60);
-		// read what the server spawned near the vault
+		// step away: the player standing by the vault merges/picks up
+		// the stacks; at distance every stack stays its own ItemEntity
+		cmd("tp @a 2.5 -60 12.5");
+		ctx.waitTicks(2);
+		// the vault unlocks after the click and then ejects one stack
+		// every few ticks: poll until the item count is stable
+		java.util.List<String> prev = scanVaultItems(vault);
+		for(int i = 0; i < 20; i++)
+		{
+			ctx.waitTicks(10);
+			java.util.List<String> now = scanVaultItems(vault);
+			if(now.size() == prev.size() && !now.isEmpty())
+				return now;
+			prev = now;
+		}
+		return prev;
+	}
+	
+	private java.util.List<String> scanVaultItems(BlockPos vault)
+	{
 		return ctx.computeOnClient(mc -> {
 			java.util.List<String> items = new ArrayList<>();
 			for(var e : mc.level.entitiesForRendering())
 				if(e instanceof net.minecraft.world.entity.item.ItemEntity item)
 				{
-					if(e.blockPosition().distSqr(vault) > 9)
+					if(e.blockPosition().distSqr(vault) > 36)
 						continue;
 					var key = net.minecraft.core.registries.BuiltInRegistries
 						.ITEM.getKey(item.getItem().getItem());
