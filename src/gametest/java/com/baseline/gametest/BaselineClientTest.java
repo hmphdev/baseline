@@ -2368,6 +2368,17 @@ public final class BaselineClientTest implements FabricClientGameTest
 			cmd("setblock " + vault.getX() + " " + vault.getY() + " "
 				+ vault.getZ() + " minecraft:vault["
 				+ "facing=south,ominous=true,vault_state=active]");
+			// setblock alone gives the DEFAULT (normal) config: plain
+			// trial_key and the reward table. The ominous config - key
+			// ominous_trial_key, loot reward_ominous - is block entity
+			// NBT, exactly what the ominous conversion writes.
+			cmd("data merge block " + vault.getX() + " " + vault.getY() + " "
+				+ vault.getZ() + " {config:{loot_table:"
+				+ "\"minecraft:chests/trial_chambers/reward_ominous\","
+				+ "activation_range:4.0f,deactivation_range:4.5f,"
+				+ "key_item:{id:\"minecraft:ominous_trial_key\","
+				+ "count:1}}}");
+			ctx.waitTicks(2);
 			ctx.waitTicks(5);
 			// the world seed the client is on
 			Long seed = ctx.computeOnClient(
@@ -2400,6 +2411,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 					cmd("setblock " + vault.getX() + " " + vault.getY() + " "
 						+ vault.getZ() + " minecraft:vault["
 						+ "facing=south,ominous=true,vault_state=active]");
+					cmd("data merge block " + vault.getX() + " "
+						+ vault.getY() + " " + vault.getZ() + " {config:{"
+						+ "loot_table:"
+						+ "\"minecraft:chests/trial_chambers/reward_ominous\","
+						+ "activation_range:4.0f,deactivation_range:4.5f,"
+						+ "key_item:{id:\"minecraft:ominous_trial_key\","
+						+ "count:1}}}");
 					ctx.waitTicks(2);
 				}
 				// what the module says the next ejection will be
