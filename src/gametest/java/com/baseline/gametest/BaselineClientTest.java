@@ -2388,12 +2388,26 @@ public final class BaselineClientTest implements FabricClientGameTest
 			});
 			ctx.waitTicks(2);
 			
-			// server-side truth: insert keys and read what is ejected
+			// server-side truth: insert keys and read what is ejected.
+			// A vault rewards each player once, so every round gets a
+			// fresh vault block (new block entity, same loot stream: the
+			// sequence lives on the level, not the block).
 			int rounds = 3;
 			int matches = 0;
 			int predictedRounds = 0;
 			for(int i = 0; i < rounds; i++)
 			{
+				if(i > 0)
+				{
+					// fresh vault: same position, new server data
+					cmd("setblock " + vault.getX() + " " + vault.getY() + " "
+						+ vault.getZ() + " air");
+					ctx.waitTicks(2);
+					cmd("setblock " + vault.getX() + " " + vault.getY() + " "
+						+ vault.getZ() + " minecraft:vault["
+						+ "facing=south,ominous=true,vault_state=active]");
+					ctx.waitTicks(2);
+				}
 				// what the module says the next ejection will be
 				var pred = ctx.computeOnClient(mc -> {
 					VaultSeer v = Baseline.modules().get(VaultSeer.class);
@@ -2431,6 +2445,9 @@ public final class BaselineClientTest implements FabricClientGameTest
 							|| observed.contains("music_disc_creator"),
 						uniqueOf(observed)));
 				});
+				ctx.waitTicks(2);
+				// clear this round's drops so the next starts clean
+				cmd("kill @e[type=item,distance=..6]");
 				ctx.waitTicks(2);
 			}
 			pass("VaultSeer: every predicted ejection matches the server",
