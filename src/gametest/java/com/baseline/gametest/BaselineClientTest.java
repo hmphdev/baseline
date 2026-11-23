@@ -2373,7 +2373,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			cmd("fill -2 -61 -2 8 -61 12 smooth_stone_slab[type=bottom]");
 			cmd("setblock " + vault.getX() + " " + vault.getY() + " "
 				+ vault.getZ() + " minecraft:vault["
-				+ "facing=north,ominous=true]");
+				+ "facing=south,ominous=true,vault_state=active]");
 			ctx.waitTicks(5);
 			// the world seed the client is on
 			Long seed = ctx.computeOnClient(
@@ -2418,19 +2418,18 @@ public final class BaselineClientTest implements FabricClientGameTest
 				pass("VaultSeer: round " + i + " prediction matches",
 					ok, "pred " + pred.items() + " real " + ejected);
 				// tell the module what happened (as the tracker would)
-				final var p = pred;
+				final List<String> observed = ejected;
 				ctx.runOnClient(mc -> {
 					VaultSeer v = Baseline.modules().get(VaultSeer.class);
-					v.streams().observeVault(new com.baseline.client
-						.sequence.LootStreams.VaultObservation(
+					v.streams().observeVault(
 						new com.baseline.client.sequence.VaultTables
-							.Ejection(ejected, java.util.List.of(),
-						ejected.contains("heavy_core")
-							|| ejected.contains("enchanted_golden_apple")
-							|| ejected.contains("flow_armor_trim_smithing_template")
-							|| ejected.contains("flow_banner_pattern")
-							|| ejected.contains("music_disc_creator"),
-						uniqueOf(ejected))));
+							.Ejection(observed, countsOf(observed),
+						observed.contains("heavy_core")
+							|| observed.contains("enchanted_golden_apple")
+							|| observed.contains("flow_armor_trim_smithing_template")
+							|| observed.contains("flow_banner_pattern")
+							|| observed.contains("music_disc_creator"),
+						uniqueOf(observed)));
 				});
 				ctx.waitTicks(2);
 			}
@@ -2457,13 +2456,14 @@ public final class BaselineClientTest implements FabricClientGameTest
 		// block entity's loot path directly through the server's data
 		// getter — no: use the real mechanic. Give our player a key,
 		// look at the vault, use it, then collect the spawned items.
-		cmd("item replace entity @a hotbar.0 with minecraft:trial_key");
+		cmd("item replace entity @a hotbar.0 with minecraft:ominous_trial_key");
 		ctx.waitTicks(2);
+		cmd("tp @a 2.5 -60 6.5 180 10");
+		ctx.waitTicks(3);
 		ctx.runOnClient(mc -> {
 			mc.player.getInventory().setSelectedSlot(0);
-			// stand back and look at the vault's face
 			lookAt(mc.player, net.minecraft.world.phys.Vec3
-				.atCenterOf(vault.relative(net.minecraft.core.Direction.NORTH, 1)));
+				.atCenterOf(vault));
 		});
 		ctx.waitTicks(1);
 		// a real right click (use) on the vault block
@@ -2485,7 +2485,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 					if(e.blockPosition().distSqr(vault) > 9)
 						continue;
 					var key = net.minecraft.core.registries.BuiltInRegistries
-						.ITEM.getKey(item.getItem());
+						.ITEM.getKey(item.getItem().getItem());
 					String name = key == null ? "unknown" : key.getPath();
 					items.add(name);
 				}
@@ -2503,6 +2503,18 @@ public final class BaselineClientTest implements FabricClientGameTest
 		for(String s : a)
 			cb.remove(s);
 		return ca.isEmpty() && cb.isEmpty();
+	}
+	
+	private static java.util.List<Integer> countsOf(
+		java.util.List<String> items)
+	{
+		// the eject path observes one entity per stack; counts are the
+		// stack sizes, which the test reads separately — plain 1s here,
+		// matches() only ever compares counts for growth
+		java.util.List<Integer> n = new ArrayList<>();
+		for(String ignored : items)
+			n.add(1);
+		return n;
 	}
 	
 	private static String uniqueOf(java.util.List<String> items)
