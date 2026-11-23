@@ -33,6 +33,7 @@ xvfb-run -a ./gradlew $TASKS --parallel --continue --max-workers="$JOBS" \
 code=$?
 echo "took $(( $(date +%s) - start ))s (gradle exit $code), log: $LOG"
 fail=0
+[ "$code" -ne 0 ] && fail=1
 for v in $VERSIONS; do
   r="versions/$v/build/run/clientGameTest/baseline-results.txt"
   if [ ! -f "$r" ]; then

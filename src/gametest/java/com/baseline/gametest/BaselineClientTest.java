@@ -119,6 +119,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 				all.stream().filter(e -> e.preset() != null
 					&& e.preset().is(WorldPresets.FLAT)).findFirst()
 					.ifPresent(state::setWorldType);
+				// fixed seed: VaultSeer derives the loot sequence from it
+				state.setSeed("baseline-vault");
 			}).create())
 		{
 			server = sp.getServer();
@@ -2348,19 +2350,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 	 */
 	private void testVaultSeer()
 	{
-		// flat world from a fixed seed so the loot sequence start is known
-		try(TestSingleplayerContext sp = ctx.worldBuilder()
-			.adjustSettings(state -> {
-				var all = new ArrayList<>(state.getNormalPresetList());
-				all.addAll(state.getAltPresetList());
-				all.stream().filter(e -> e.preset() != null
-					&& e.preset().is(WorldPresets.FLAT)).findFirst()
-					.ifPresent(state::setWorldType);
-				state.setSeed("baseline-vault");
-			}).create())
+		// the shared flat world is already seeded "baseline-vault"
+		if(server == null)
+			throw new IllegalStateException("no singleplayer server");
 		{
-			server = sp.getServer();
-			ctx.waitTicks(40);
+			ctx.waitTicks(5);
 			cmd("gamerule doMobSpawning false");
 			cmd("gamerule doDaylightCycle false");
 			cmd("time set noon");
