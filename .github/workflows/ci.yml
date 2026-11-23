@@ -239,8 +239,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
-      - name: Start Paper with Vulcan
-        if: env.VULCAN_SKIPPED != '1'
+      - name: Fetch Vulcan (skip if the paid jar is absent)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -250,9 +249,14 @@ jobs:
           if gh release download ac-vulcan --pattern 'Vulcan-*.jar' --output server/plugins/Vulcan.jar; then
             echo "Vulcan jar downloaded"
           else
-            echo "::notice::ac-vulcan release missing (paid plugin, not redistributable) - skipping Vulcan job"
+            echo "::notice::ac-vulcan release missing (paid plugin, not redistributable) - skipping the rest of this job"
             echo "VULCAN_SKIPPED=1" >> "$GITHUB_ENV"
           fi
+          mkdir -p server/plugins/Vulcan
+          cp ci/vulcan-config.yml server/plugins/Vulcan/config.yml
+      - name: Start Paper with Vulcan
+        if: env.VULCAN_SKIPPED != '1'
+        run: |
           mkdir -p server/plugins/Vulcan
           cp ci/vulcan-config.yml server/plugins/Vulcan/config.yml
           printf 'eula=true\n' > server/eula.txt
@@ -270,7 +274,7 @@ jobs:
           allow-flight=true
           EOF
           JAVA_BIN="${JAVA_HOME_21_X64:-$JAVA_HOME}/bin/java"
-          (cd server && "$JAVA_BIN" -Xms1G -Xmx2G -jar paper.jar --nogui > paper.log 2>&1 & echo $! > paper.pid)
+          (cd server && { "$JAVA_BIN" -Xms1G -Xmx2G -jar paper.jar --nogui > paper.log 2>&1 & }; echo $! > paper.pid)
           for i in $(seq 1 120); do
             grep -q 'Done (' server/paper.log && break
             sleep 2
