@@ -704,19 +704,32 @@ public final class AttributeSwap extends Module implements AttackAssist
 	{
 		if(stunFireAt < 0 || shields.now() < stunFireAt)
 			return;
-		stunFireAt = -1;
 		Entity target = stunTarget;
 		LocalPlayer p = mc.player;
 		if(p == null || target == null || !target.isAlive()
 			|| Compat.screen() != null || !mayAct()
 			|| p.fallDistance <= HitValue.SMASH_MIN_FALL)
+		{
+			stunFireAt = -1;
+			clearStun();
 			return;
+		}
 		int mace = bestMace(target);
+		if(mace < 0)
+		{
+			stunFireAt = -1;
+			clearStun();
+			return;
+		}
 		// like Vape, only hit what the crosshair is actually on; the
-		// vanilla click path below checks the item's range as well
-		if(mace < 0 || !crosshairOn(target))
+		// vanilla click path below checks the item's range as well. A
+		// human holds the click until the crosshair is on the target, so
+		// keep waiting (the fall and stun window still bound it) instead
+		// of giving the combo up when the drawn reaction lands early.
+		if(!crosshairOn(target))
 			return;
 
+		stunFireAt = -1;
 		select(mace);
 		if(selected() != mace)
 			return;
