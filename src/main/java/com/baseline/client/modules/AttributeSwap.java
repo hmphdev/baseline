@@ -166,9 +166,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 		100, 0, 100, 1).unit("%"))
 		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
 	private final Slider stunDelay = add(new Slider("Reaction",
-		"Typical ticks before the mace follow-up. Spread by a bell curve,"
-			+ " and the combo is dropped when the fall is too short for a"
-			+ " swing this slow.",
+		"Typical ticks before the mace follow-up. Spread by a bell curve;"
+			+ " a short fall shortens the wait instead of dropping the combo.",
 		5, 3, 30, 1).unit("t"))
 		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
 	private final Slider stunWindow = add(new Slider("Stun window",
@@ -235,8 +234,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final WeaponGate weapons = new WeaponGate(
 		"Only swap while your weapon is one of the checked types.");
 
-	/** No human swaps and clicks the follow-up faster than this. */
-	private static final int SLAM_MIN_TICKS = 3;
+	/** Fastest possible follow-up 1 tick after the knock-out. */
+	private static final int SLAM_MIN_TICKS = 1;
 	private static final int AIM_HOLD_TICKS = 4;
 	private static final int AIM_STABLE_TICKS = 2;
 	private static final float AIM_FRESH_CHARGE = 0.2F;
@@ -695,7 +694,9 @@ public final class AttributeSwap extends Module implements AttackAssist
 		int latest = window - 1;
 		if(d.landingStep() > 0)
 			latest = Math.min(latest, d.landingStep() - 1);
-		// No room for a human follow-up: whiffing beats a 1-tick macro.
+		// A short fall must go early rather than be dropped: a late axe hit
+		// can leave only a tick or two, and whiffing is not better than a
+		// fast combo. A long fall keeps the bell around the Reaction.
 		if(latest < SLAM_MIN_TICKS)
 			return;
 		// A bell around the wanted reaction, truncated to the fall. The
