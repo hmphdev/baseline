@@ -65,6 +65,9 @@ jobs:
           BASELINE_ONLY: combo
           GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
         run: ./scripts/test-all.sh
+      - name: Show the test log
+        if: always()
+        run: tail -n 500 build/test-all.log || true
       - name: Upload results, log and screenshots
         if: always()
         uses: actions/upload-artifact@v5
