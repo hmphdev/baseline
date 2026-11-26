@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ['1.21.11']
+        version: ['1.21.11', '26.1.2', '26.2', '26.3']
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -62,12 +62,8 @@ jobs:
           VERSIONS: ${{ matrix.version }}
           JOBS: '1'
           BASELINE_FPS: '15'
-          BASELINE_ONLY: combo
           GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
         run: ./scripts/test-all.sh
-      - name: Show the test log
-        if: always()
-        run: tail -n 500 build/test-all.log || true
       - name: Upload results, log and screenshots
         if: always()
         uses: actions/upload-artifact@v5
