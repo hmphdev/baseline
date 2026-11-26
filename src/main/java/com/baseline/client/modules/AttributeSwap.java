@@ -304,6 +304,9 @@ public final class AttributeSwap extends Module implements AttackAssist
 	{
 		if(firingFinisher || !mayAct())
 			return;
+		// an ordinary click on the stun target takes the finisher's place
+		// (clear after choosing, so this click still lands with the mace)
+		boolean stunHit = stunFireAt >= 0 && target == stunTarget;
 		// dives stay same-tick in every trigger mode: a pre-swap would reset
 		// the charge mid-fall and the smash would land on a cold mace
 		if(smart() && trigger.is(Trigger.AIM))
@@ -311,6 +314,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 			int mace = diveSlot(target);
 			if(mace >= 0)
 				select(mace);
+			if(stunHit)
+				clearStun();
 			return;
 		}
 
@@ -323,6 +328,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 			stampBreakAttempt(target);
 			maybeArmStun(target);
 		}
+		if(stunHit)
+			clearStun();
 	}
 
 	private void onAttackKey(HitResult hit)
@@ -431,7 +438,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 	@Override
 	public boolean holdsNextSwing()
 	{
-		return isEnabled() && stunFireAt >= 0;
+		// hold only until the drawn reaction is up: after that the finisher
+		// still waits for the crosshair, but an ordinary click may take the
+		// stun instead of being blocked forever
+		return isEnabled() && stunFireAt >= 0 && shields.now() < stunFireAt;
 	}
 
 	// ------------------------------------------------------------- decision
