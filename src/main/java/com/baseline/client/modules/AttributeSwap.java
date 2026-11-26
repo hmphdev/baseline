@@ -15,6 +15,7 @@ import com.baseline.client.combat.Weapons;
 import com.baseline.client.combat.Weapons.Kind;
 import com.baseline.client.compat.Compat;
 import com.baseline.client.event.Events;
+import com.baseline.client.mixin.MinecraftInvoker;
 import com.baseline.client.module.Category;
 import com.baseline.client.module.Module;
 import com.baseline.client.setting.Choice;
@@ -26,6 +27,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 
 /**
@@ -156,11 +158,22 @@ public final class AttributeSwap extends Module implements AttackAssist
 		.visibleWhen(() -> smart() && shieldBreaker.on());
 	private final Toggle stunSlam = add(new Toggle("Stun slam",
 		"After knocking out a shield mid-fall, follow up with a mace hit"
-			+ " 1-2 ticks later. Very aggressive.",
+			+ " after a human reaction time.",
 		false)).visibleWhen(() -> smart() && shieldBreaker.on());
+	private final Slider stunChance = add(new Slider("Chance",
+		"Chance to actually follow up with the mace. A combo that lands"
+			+ " every single time is the clearest macro signature.",
+		100, 0, 100, 1).unit("%"))
+		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
+	private final Slider stunDelay = add(new Slider("Reaction",
+		"Typical ticks before the mace follow-up. Spread by a bell curve,"
+			+ " and the combo is dropped when the fall is too short for a"
+			+ " swing this slow.",
+		5, 3, 30, 1).unit("t"))
+		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
 	private final Slider stunWindow = add(new Slider("Stun window",
-		"Ticks after a knock-out during which the next hit is forced to the"
-			+ " mace.",
+		"Ticks after a knock-out during which the follow-up stays armed"
+			+ " (and the hit is forced to the mace). Caps the reaction.",
 		10, 2, 40, 1).unit("t"))
 		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
 
@@ -222,6 +235,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final WeaponGate weapons = new WeaponGate(
 		"Only swap while your weapon is one of the checked types.");
 
+	/** No human swaps and clicks the follow-up faster than this. */
+	private static final int SLAM_MIN_TICKS = 3;
 	private static final int AIM_HOLD_TICKS = 4;
 	private static final int AIM_STABLE_TICKS = 2;
 	private static final float AIM_FRESH_CHARGE = 0.2F;
@@ -657,18 +672,32 @@ public final class AttributeSwap extends Module implements AttackAssist
 			|| mc.player.fallDistance <= HitValue.SMASH_MIN_FALL
 			|| bestMace(target) < 0)
 			return;
-		// the finisher must still be airborne: landing resets the fall
-		Descent d = Descent.predict(mc.player, 3);
-		if(d.landsWithin(1))
+		// Vape's AutoMace exposes the same roll: a combo that is pulled
+		// off every time is the clearest macro signature.
+		if(random.nextInt(100) >= stunChance.intValue())
 			return;
 		long now = shields.now();
+		int window = stunWindow.intValue();
+		// The follow-up has to be airborne and still armed, so the fall
+		// itself is the deadline. One tick of margin keeps the server's
+		// view of the fall (roughly half a round trip behind) smashing.
+		Descent d = Descent.predict(mc.player, window + 1);
+		int latest = window - 1;
+		if(d.landingStep > 0)
+			latest = Math.min(latest, d.landingStep - 1);
+		// No room for a human follow-up: whiffing beats a 1-tick macro.
+		if(latest < SLAM_MIN_TICKS)
+			return;
+		// A bell around the wanted reaction, truncated to the fall. The
+		// margin to the deadline varies per dive, so the gap the server
+		// sees never repeats exactly. The axe hit, swap and mace swing
+		// still go out in order on one connection: only the wait is human.
+		int mean = Math.min(stunDelay.intValue(), latest);
+		int delay = (int)Math.round(Gauss.between(random, mean, 1.5,
+			SLAM_MIN_TICKS, latest));
 		stunTarget = target;
-		// Fixed 1-2 ticks: the axe hit, swap and mace swing go out in order
-		// on one connection, so the server sees the stun before the finisher
-		// without a round trip. Waiting on ping only pushes the finisher past
-		// the airborne smash window.
-		stunFireAt = now + (d.landsWithin(2) ? 1 : 2);
-		stunWindowEnd = now + stunWindow.intValue();
+		stunFireAt = now + delay;
+		stunWindowEnd = now + window;
 	}
 
 	private void fireFinisherIfDue()
@@ -683,20 +712,31 @@ public final class AttributeSwap extends Module implements AttackAssist
 			|| p.fallDistance <= HitValue.SMASH_MIN_FALL)
 			return;
 		int mace = bestMace(target);
-		if(mace < 0 || Reach.toHitbox(p, target) > reachOf(mace))
+		// like Vape, only hit what the crosshair is actually on; the
+		// vanilla click path below checks the item's range as well
+		if(mace < 0 || !crosshairOn(target))
 			return;
 
 		select(mace);
+		if(selected() != mace)
+			return;
 		firingFinisher = true;
 		try
 		{
-			mc.gameMode.attack(p, target);
+			((MinecraftInvoker)mc).baseline$startAttack();
 		}finally
 		{
 			firingFinisher = false;
 		}
-		Compat.swing(true, true);
 		clearStun();
+	}
+
+	/** The vanilla click path can only attack the crosshair entity. */
+	private boolean crosshairOn(Entity target)
+	{
+		HitResult hit = mc.hitResult;
+		return hit != null && hit.getType() == HitResult.Type.ENTITY
+			&& ((EntityHitResult)hit).getEntity() == target;
 	}
 
 	// --------------------------------------------------------------- slots
