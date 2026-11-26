@@ -683,8 +683,8 @@ public final class AttributeSwap extends Module implements AttackAssist
 		// view of the fall (roughly half a round trip behind) smashing.
 		Descent d = Descent.predict(mc.player, window + 1);
 		int latest = window - 1;
-		if(d.landingStep > 0)
-			latest = Math.min(latest, d.landingStep - 1);
+		if(d.landingStep() > 0)
+			latest = Math.min(latest, d.landingStep() - 1);
 		// No room for a human follow-up: whiffing beats a 1-tick macro.
 		if(latest < SLAM_MIN_TICKS)
 			return;
