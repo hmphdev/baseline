@@ -19,6 +19,7 @@ import com.baseline.client.modules.TBot;
 import com.baseline.client.modules.WebAura;
 import com.baseline.client.modules.AntiWeb;
 import com.baseline.client.modules.ChestESP;
+import com.baseline.client.modules.ClientIDSpoof;
 import com.baseline.client.modules.ItemESP;
 import com.baseline.client.modules.MobESP;
 import com.baseline.client.modules.PlayerESP;
