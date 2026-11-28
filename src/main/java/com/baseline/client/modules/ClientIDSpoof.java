@@ -6,7 +6,6 @@ import java.util.Map;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -66,16 +65,37 @@ public final class ClientIDSpoof extends Module
 		// registration crashes the game, so skip it when it's present.
 		// Our packets still get encoded through its registration
 		// (see makePayload).
+		//
+		// The registry itself is looked up reflectively: baseline builds
+		// one jar per MC version from this shared source, and 26.x's
+		// Fabric networking API renamed PayloadTypeRegistry.playC2S —
+		// a compile-time reference would break those builds. The spoof
+		// is 1.21.11-only, so a lookup failure just disables it.
 		if(!REAL_CLIENTID)
+			for(Object[] p : new Object[][]{
+				{"modcheck", ModCheckPayload.ID, ModCheckPayload.CODEC},
+				{"modlist", ModListPayload.ID, ModListPayload.CODEC},
+				{"packlist", PackListPayload.ID, PackListPayload.CODEC},
+				{"clientversion", VersionPayload.ID, VersionPayload.CODEC}})
+				registerChannel(p[1], p[2]);
+	}
+	
+	/** One playC2S channel registration, by reflection (see above). */
+	private static void registerChannel(Object id, Object codec)
+	{
+		try
 		{
-			PayloadTypeRegistry.playC2S().register(ModCheckPayload.ID,
-				ModCheckPayload.CODEC);
-			PayloadTypeRegistry.playC2S().register(ModListPayload.ID,
-				ModListPayload.CODEC);
-			PayloadTypeRegistry.playC2S().register(PackListPayload.ID,
-				PackListPayload.CODEC);
-			PayloadTypeRegistry.playC2S().register(VersionPayload.ID,
-				VersionPayload.CODEC);
+			Class<?> registry = Class.forName(
+				"net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry");
+			Object playC2S = registry.getMethod("playC2S").invoke(null);
+			playC2S.getClass().getMethod("register",
+					Class.forName("net.minecraft.network.protocol.common"
+						+ ".custom.CustomPacketPayload$Type"),
+					Class.forName("net.minecraft.network.codec.StreamCodec"))
+				.invoke(playC2S, id, codec);
+		}catch(ReflectiveOperationException | RuntimeException | LinkageError e)
+		{
+			// Version without the registry: no forged reports can be sent.
 		}
 	}
 
