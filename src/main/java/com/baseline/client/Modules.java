@@ -64,5 +64,6 @@ final class Modules
 		m.register(new KeyStrokes());
 		m.register(new PotionEffects());
 		m.register(new ArmorStatus());
+		m.register(new ClientIDSpoof());
 	}
 }

@@ -110,4 +110,40 @@ public final class Events
 	public record EntityMotion(net.minecraft.world.entity.Entity entity,
 		Vec3 motion)
 	{}
+
+	/**
+	 * An outgoing packet on the raw connection, before it hits the wire:
+	 * listeners may replace the packet (see {@link #setPacket}) or cancel
+	 * it. Catches packets from any mod, even during login/config.
+	 */
+	public static final class PacketOut
+	{
+		private net.minecraft.network.protocol.Packet<?> packet;
+		private boolean cancelled;
+
+		public PacketOut(net.minecraft.network.protocol.Packet<?> packet)
+		{
+			this.packet = packet;
+		}
+
+		public net.minecraft.network.protocol.Packet<?> packet()
+		{
+			return packet;
+		}
+
+		public void setPacket(net.minecraft.network.protocol.Packet<?> packet)
+		{
+			this.packet = packet;
+		}
+
+		public void cancel()
+		{
+			cancelled = true;
+		}
+
+		public boolean cancelled()
+		{
+			return cancelled;
+		}
+	}
 }
