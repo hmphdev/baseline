@@ -138,6 +138,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			{
 				testWebAura();
 				testAntiWeb();
+				testDrain();
 				return;
 			}
 			if("esp".equals(System.getenv("BASELINE_ONLY")))
@@ -208,6 +209,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testAimAssist();
 			testWebAura();
 			testAntiWeb();
+			testDrain();
 			testAimHoldsBetterWeapon();
 			testAimShield();
 			testDive("While aiming: mace dive", "AIM", false);
@@ -323,6 +325,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			{
 				testWebAura();
 				testAntiWeb();
+				testDrain();
 			}
 		}finally
 		{
@@ -1548,6 +1551,132 @@ public final class BaselineClientTest implements FabricClientGameTest
 		Unwebbed swapped = antiWeb(true, true, true);
 		pass("AntiWeb: a web put back where yours broke is not yours",
 			swapped.broken() && !swapped.keyStuck(), swapped.toString());
+	}
+
+	/** Outcome of one Drain scenario. */
+	private record Drained(boolean acted, int delayTicks, boolean webKept,
+		int finalSlot)
+	{
+		@Override
+		public String toString()
+		{
+			return "acted=" + acted + " delay=" + delayTicks
+				+ " webKept=" + webKept + " slot=" + finalSlot;
+		}
+	}
+
+	/**
+	 * The Drain module is 1.21.11-only for now; it is registered by name
+	 * so this shared test file never links against it directly.
+	 */
+	private Module drainOrNull()
+	{
+		return Baseline.modules().byName("Drain");
+	}
+
+	/**
+	 * A zombie is stuck in the web at (0,-60,3); its escape water appears
+	 * at (3,-60,3), three cells away (the flow needs three spread steps,
+	 * so the drain always lands before it could reach the web). The player
+	 * stands beside the water and, like a player aiming to drain, looks at
+	 * the floor under it: the vanilla crosshair (which never picks fluids)
+	 * rests on that floor block, the bucket's fluid ray sees the source,
+	 * and a block held in hand places into the water cell.
+	 *
+	 * @param item "bucket" or "cobweb": what the hotbar offers
+	 * @param aimAtWater true: crosshair over the water; false: crosshair
+	 *                   away, nothing may fire
+	 */
+	private Drained drainScenario(String item, boolean aimAtWater)
+	{
+		boolean bucket = item.equals("bucket");
+		arena("diamond_sword", bucket ? "bucket" : "cobweb");
+		cmd("fill -3 -60 -3 3 -57 8 air");
+		// the trap web and the target stuck in it
+		cmd("setblock 0 -60 3 cobweb");
+		cmd("summon zombie 0.5 -60 3.5 {NoAI:1b,Rotation:[180f,0f],"
+				+ "PersistenceRequired:1b}");
+		// beside the water, looking down at the floor block under it
+		cmd("tp @a 3.5 -60 2.5 0 58");
+		ctx.waitTicks(3);
+		if(aimAtWater)
+			ctx.runOnClient(mc ->
+				lookAt(mc.player, new Vec3(3.5, -60, 3.5)));
+		else
+			ctx.runOnClient(mc ->
+				lookAt(mc.player, new Vec3(0.5, -59.5, 8)));
+		ctx.waitTick();
+		Module drain = drainOrNull();
+		if(drain != null)
+			ctx.runOnClient(mc -> {
+				Baseline.modules().get(TBot.class).setEnabled(false);
+				Baseline.modules().get(AttributeSwap.class)
+					.setEnabled(false);
+				drain.setEnabled(true);
+			});
+		// the opponent's escape water appears
+		long placedAt = ctx.computeOnClient(mc -> mc.level.getGameTime());
+		cmd("setblock 3 -60 3 water");
+		boolean acted = false;
+		long actedAt = -1;
+		BlockPos water = new BlockPos(3, -60, 3);
+		for(int i = 0; i < 40 && !acted; i++)
+		{
+			ctx.waitTick();
+			boolean gone = rcon != null
+				? ctx.computeOnClient(mc -> !mc.level.getFluidState(water)
+					.isSource())
+				: server.computeOnServer(s -> !s.getPlayerList().getPlayers()
+					.get(0).level().getFluidState(water).isSource());
+			if(gone)
+			{
+				acted = true;
+				actedAt = ctx.computeOnClient(mc ->
+					mc.level.getGameTime());
+			}
+		}
+		boolean webKept = rcon != null
+			? ctx.computeOnClient(mc -> mc.level.getBlockState(
+				new BlockPos(0, -60, 3)).is(Blocks.COBWEB))
+			: server.computeOnServer(s -> s.getPlayerList().getPlayers()
+				.get(0).level().getBlockState(new BlockPos(0, -60, 3))
+				.is(Blocks.COBWEB));
+		if(drain != null)
+			ctx.runOnClient(mc -> drain.setEnabled(false));
+		ctx.waitTicks(4);
+		int slot = selected();
+		long delay = actedAt < 0 ? -1 : actedAt - placedAt;
+		return new Drained(acted, (int)delay, webKept, slot);
+	}
+
+	private void testDrain()
+	{
+		if(drainOrNull() == null)
+		{
+			// not this Minecraft version: nothing to check
+			log("Drain: not built for this version, skipped");
+			return;
+		}
+
+		Drained scoop = drainScenario("bucket", true);
+		pass("Drain: bucket-drains the escape water after a reaction delay",
+			scoop.acted() && scoop.webKept() && scoop.delayTicks() >= 2
+				&& scoop.finalSlot() == 0,
+			scoop.toString());
+
+		Drained web = drainScenario("cobweb", true);
+		pass("Drain: web-drains the escape water after a reaction delay",
+			web.acted() && web.webKept() && web.delayTicks() >= 2
+				&& web.finalSlot() == 0,
+			web.toString());
+
+		// crosshair away: no water under the fluid ray, nothing may fire.
+		// (the web may still fall to the water's spread — the module must
+		// not touch anything, not even the hotbar)
+		Drained away = drainScenario("bucket", false);
+		pass("Drain: no water under the crosshair, nothing fires",
+			!away.acted() && away.finalSlot() == 0,
+			away.toString());
 	}
 
 	/** Outcome of one head-web scenario. */

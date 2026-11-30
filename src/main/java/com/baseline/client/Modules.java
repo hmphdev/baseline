@@ -1,5 +1,6 @@
 package com.baseline.client;
 
+import com.baseline.client.module.Module;
 import com.baseline.client.module.ModuleManager;
 import com.baseline.client.modules.AimAssist;
 import com.baseline.client.modules.ArmorStatus;
@@ -47,6 +48,19 @@ final class Modules
 		m.register(new AntiWeb());
 		m.register(new AutoTotem());
 		m.register(new Throwpot());
+		// 1.21.11 only for now: water stealing in web fights ("draining")
+		try
+		{
+			m.register((Module)Class
+				.forName("com.baseline.client.modules.Drain")
+				.getDeclaredConstructor().newInstance());
+		}catch(ClassNotFoundException e)
+		{
+			// not built for this Minecraft version
+		}catch(ReflectiveOperationException e)
+		{
+			throw new IllegalStateException("Drain failed to load", e);
+		}
 		
 		// Render
 		m.register(new PlayerESP());

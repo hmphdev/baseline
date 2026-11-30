@@ -5,7 +5,9 @@ version is built from one codebase, and each version gets its own jar.
 
 Modules: **TBot** (trigger bot), **AttributeSwap** (same-tick item swap),
 **JumpReset** (jump on the knockback tick), **WebAura** (cobweb where your
-crosshair already points), **AntiWeb** (breaks webs put on you) and ESP
+crosshair already points), **AntiWeb** (breaks webs put on you),
+**Drain** (1.21.11: steals the water a webbed target places to escape)
+and ESP
 (**PlayerESP**, **MobESP**, **ItemESP**, **ChestESP**), **XRay** (ores
 through walls, optionally worked out from the world seed),
 **EnchantCracker** (shows every enchantment each table button gives),
@@ -42,6 +44,16 @@ aiming is needed. It only holds the real attack key, so the mining is
 vanilla's own (speed, delay, swing, and 26.3's punch packet), after
 switching to the fastest hotbar tool. Webs you placed yourself, by hand or
 with WebAura, are never broken, so a web bubble stays up.
+
+Drain (1.21.11) is the web-fight water counter: the moment a trapped
+target places water to escape, it is scooped with an empty bucket (the
+water ends up in yours) or replaced with a cobweb. It never rotates: a
+fluid-only ray finds the source the way a bucket sees it, while the
+clicks stay on the real crosshair block — vanilla's own use cascade, not
+synthesized packets. The first click waits a human reaction time drawn
+from a bell curve after the water appears, and only water whose flow
+would reach a web that holds a target is touched, so your own web trap
+stays up.
 
 JumpReset never moves the player itself. It taps the real jump key in the
 normal input step on the tick the knockback arrives, so vanilla does the jump
