@@ -167,6 +167,14 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testCombo(false);
 				return;
 			}
+			if("swap".equals(System.getenv("BASELINE_ONLY")))
+			{
+				testSimpleSwap();
+				testSmartSharpness();
+				testSpearSwapOut("HIT");
+				testSpearSwapOut("AIM");
+				return;
+			}
 			if("wtap".equals(System.getenv("BASELINE_ONLY")))
 			{
 				testWTapAndHitSelect();
@@ -205,6 +213,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 			testDive("While aiming: mace dive", "AIM", false);
 			testDive("Spear dive (on hit): spear reach, mace smash", "HIT", true);
 			testDive("While aiming: spear dive", "AIM", true);
+			if(is1211())
+			{
+				testSpearSwapOut("HIT");
+				testSpearSwapOut("AIM");
+			}
 			testEsp();
 			testThrowpot();
 			testEnchantCracker();
@@ -299,6 +312,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testDive("Spear dive (on hit): spear reach, mace smash", "HIT",
 					true);
 				testDive("While aiming: spear dive", "AIM", true);
+				testSpearSwapOut("HIT");
 				testAimAssist();
 			}
 			if(only == null || only.contains("move"))
@@ -658,6 +672,36 @@ public final class BaselineClientTest implements FabricClientGameTest
 		int weaponWear = wear(0);
 		pass(name, first >= 20 && weaponWear == 0,
 			hits + " weapon wear " + weaponWear + " mace wear " + wear(1));
+	}
+
+	/**
+	 * Spear swap-out (the "reach swap" tech): the player holds the spear
+	 * themselves; on every attack tick AttributeSwap swaps from it to the
+	 * best other weapon. The golem stands beyond normal reach (3.05), so
+	 * the hits only land because the server range-checks with the spear
+	 * (the start-of-tick item, 4.5), while the damage comes from the
+	 * sword's Sharpness and the wear lands on the sword.
+	 */
+	private void testSpearSwapOut(String trigger)
+	{
+		arena("diamond_spear", "iron_sword[enchantments={sharpness:5}]");
+		// 4.3: past every normal weapon (3.05), inside the spear's 4.5
+		spawnGolem(4.3);
+		defaults();
+		module(AttributeSwap.class, a -> {
+			choice(a, "Trigger", trigger);
+			set(a, "Spear reach", true);
+			set(a, "Spear swap-out", true);
+		});
+		List<Float> hits = run(80, never(), true, true);
+		int spearWear = wear(0), swordWear = wear(1);
+		// spear damage 4 (1 + DIAMOND's attackDamageBonus 3); +3 Sharpness V
+		// from the swapped-in iron sword
+		boolean boosted = hits.stream().allMatch(h -> h >= 6.9);
+		pass("Spear swap-out (" + trigger.toLowerCase()
+			+ "): spear reach, sword damage",
+			hits.size() >= 2 && boosted && spearWear == 0 && swordWear > 0,
+			hits + " wear spear " + spearWear + " sword " + swordWear);
 	}
 
 	/** Result of one knockback: how far back it pushed, and if we jumped. */
@@ -3303,6 +3347,16 @@ public final class BaselineClientTest implements FabricClientGameTest
 	private static Predicate<Object> never()
 	{
 		return x -> false;
+	}
+
+	/** True when the game under test is 1.21.11 (the loader reports it). */
+	private static boolean is1211()
+	{
+		return net.fabricmc.loader.api.FabricLoader.getInstance()
+			.getModContainer("minecraft")
+			.map(c -> c.getMetadata().getVersion().getFriendlyString()
+				.equals("1.21.11"))
+			.orElse(false);
 	}
 	
 	private Predicate<Object> onGround()

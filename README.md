@@ -175,6 +175,10 @@ narrow it down.
   (axe in, knock-out seen, sword resumes) and stun slam (axe, then mace).
 - While aiming: holds the stronger weapon, axe for shields, and dives
   (mace and spear→mace) still swap on the hit tick.
+- Spear swap-out (1.21.11 only): holding the spear, a golem past every
+  normal weapon's reach (4.3 > 3.05) is still hit with the swapped-in
+  sword's Sharpness V, and the sword takes the wear while the spear does
+  not. Both trigger modes.
 - JumpReset: a zombie hits the player with real knockback; checks the jump
   lands on that tick, reduces pushback, never jumps when not sprinting and
   never leaves the jump key stuck.
@@ -224,6 +228,16 @@ and plays the break sound). Everything on the client side is real.
 
 AttributeSwap's Trigger defaults to **On hit**. "While aiming" swaps early,
 so the next hit uses the swapped item's own attributes and the charge resets.
+
+**Spear swap-out** is the "reach swap" tech: you hold the spear yourself, and
+on the attack tick the mod swaps from it to the best other weapon. The
+server range-checks the hit with the start-of-tick item — the spear (4.5
+blocks on 1.21.11, vs 3.05 for other weapons) — while the hit lands with the
+swapped weapon's enchantments and takes its durability wear. It works on the
+hit tick in every Trigger mode (a pre-swap would drop the reach) and for any
+attack, manual or TBot. The toggle sits under Spear reach (which does the
+reverse: swap *to* a spear when the target is beyond normal reach); on
+Paper servers it is skipped like other cross-type attack-tick swaps.
 
 ```bash
 xvfb-run -a ./gradlew :1.21.11:runClientGameTest   # headless

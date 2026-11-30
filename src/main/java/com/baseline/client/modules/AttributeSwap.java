@@ -186,11 +186,17 @@ public final class AttributeSwap extends Module implements AttackAssist
 		"Value Wind Burst maces (relaunch for another dive).", true))
 		.visibleWhen(() -> smart() && maceDive.on());
 	private final Toggle spearReach = add(new Toggle("Spear reach",
-		"Use a spear when the target is beyond normal reach.", true))
+		"Swap to a spear when the target is beyond normal reach.", true))
 		.visibleWhen(this::smart);
 	private final Toggle excludeLunge = add(new Toggle("Exclude Lunge",
 		"Never use Lunge spears for reach (keeps them for travel).", true))
 		.visibleWhen(() -> smart() && spearReach.on());
+	private final Toggle spearSwapOut = add(new Toggle("Spear swap-out",
+		"You hold the spear: every attack swaps from it to the best weapon"
+			+ " in the same tick, so the hit still passes the spear's reach"
+			+ " check (the start-of-tick item) but lands with the other"
+			+ " weapon's effects. Also on maces mid-dive.",
+		true)).visibleWhen(() -> smart() && spearReach.on());
 	private final Toggle spearDive = add(new Toggle("Spear dive",
 		"Falling with a spear at long range: aim with the spear, hit with"
 			+ " the mace.",
@@ -307,9 +313,20 @@ public final class AttributeSwap extends Module implements AttackAssist
 		// (clear after choosing, so this click still lands with the mace)
 		boolean stunHit = stunFireAt >= 0 && target == stunTarget;
 		// dives stay same-tick in every trigger mode: a pre-swap would reset
-		// the charge mid-fall and the smash would land on a cold mace
+		// the charge mid-fall and the smash would land on a cold mace. Same
+		// for the spear swap-out: swapping out while aiming would drop the
+		// spear's reach before the hit, so the hit tick decides alone
 		if(smart() && trigger.is(Trigger.AIM))
 		{
+			if(swapOutArmed())
+			{
+				int slot = choose(target, Phase.HIT);
+				if(slot >= 0)
+					select(slot);
+				if(stunHit)
+					clearStun();
+				return;
+			}
 			int mace = diveSlot(target);
 			if(mace >= 0)
 				select(mace);
@@ -473,6 +490,20 @@ public final class AttributeSwap extends Module implements AttackAssist
 			&& held == Kind.SPEAR && dist > baseReach)
 			return bestMace(target);
 
+		// you chose to hold the spear: keep its reach on the hit and swap
+		// out to the best weapon in the same tick. The server's range check
+		// uses the start-of-tick item (the spear), so the hit lands at 4.5
+		// blocks with the swapped weapon's effects and durability wear.
+		// Any target in the spear's reach qualifies, not only one beyond
+		// normal reach: the swap adds the weapon's enchants either way.
+		if(phase == Phase.HIT && spearSwapOut.on() && held == Kind.SPEAR
+			&& dist <= Weapons.reachWith(p, p.getMainHandItem())
+			&& !(excludeLunge.on() && Weapons.level(p.getMainHandItem(),
+				Weapons.enchant("lunge")) > 0))
+			// dist 0: the spear's own range carries this hit, so candidates
+			// are not filtered by their (shorter) reach
+			return bestScored(target, 0, false);
+
 		if(maceDive.on() && falling && held != Kind.MACE)
 		{
 			int mace = bestMace(target);
@@ -540,6 +571,22 @@ public final class AttributeSwap extends Module implements AttackAssist
 		int slot = choose(target, Phase.HIT);
 		return slot >= 0 && Weapons.kind(
 			mc.player.getInventory().getItem(slot)) == Kind.MACE ? slot : -1;
+	}
+
+	/**
+	 * True while the player holds a spear the swap-out should take over on
+	 * the hit tick (its own toggle on, and the spear is not a travel Lunge
+	 * spear we are told to leave alone). Used to keep the swap same-tick in
+	 * every trigger mode, like a dive.
+	 */
+	private boolean swapOutArmed()
+	{
+		if(!spearSwapOut.on())
+			return false;
+		ItemStack held = mc.player.getMainHandItem();
+		return Weapons.kind(held) == Kind.SPEAR
+			&& !(excludeLunge.on() && Weapons.level(held,
+				Weapons.enchant("lunge")) > 0);
 	}
 
 	/** Highest-value hotbar item that can still reach the target. */
