@@ -211,6 +211,10 @@ public final class TBot extends Module implements AutoAttacker
 	/** Cooldown mode: extra ticks to wait once charged, -1 = not rolled. */
 	private int readyTicks = -1;
 	private boolean windowRolled;
+	/** Next allowed click when an assist bypasses the charge gate. */
+	private long spamNextNanos;
+	/** Whether the current opportunity clicks past the charge gate. */
+	private boolean chargelessClick;
 
 	private int critHold = -1;
 	private int critReact;
@@ -327,8 +331,21 @@ public final class TBot extends Module implements AutoAttacker
 		// the charge scaling, only the small base hit shrinks. Waiting for a
 		// full bar would just let the fall run out
 		boolean smash = smashTiming.on() && smashAvailable(p, target, assists);
-		if(!urgent && !smash && !timerReady(p))
+		// the swap-out lands the hit with another weapon and resets the bar
+		// anyway: waiting for the held spear's bar buys nothing (and in a
+		// flying fight it hands the first hit to the other side). Spam at
+		// the chargeless rate instead of the charge gate
+		boolean chargeless = assists.stream()
+			.anyMatch(a -> a.bypassesCharge(target));
+		if(!urgent && !smash && !chargeless && !timerReady(p))
 			return;
+		// CPS timing already paces clicks humanly on its own; only the
+		// cooldown mode needs a replacement pace now the charge bar is
+		// bypassed, else it would collapse to one click per tick
+		if(!urgent && chargeless && timing.is(Timing.COOLDOWN)
+			&& !spamReady())
+			return;
+		chargelessClick = chargeless;
 
 		// decide skipping once per attack opportunity, not every tick
 		if(!windowRolled)
@@ -453,11 +470,31 @@ public final class TBot extends Module implements AutoAttacker
 
 	// -------------------------------------------------------------- timing
 
+	/**
+	 * Pace while an assist bypasses the charge gate: a bell-curve click
+	 * rate like a human spamming clicks, never a flat one-per-tick (that
+	 * is a macro signature).
+	 */
+	private boolean spamReady()
+	{
+		return System.nanoTime() >= spamNextNanos;
+	}
+
+	/** Draws the next spam click interval, ~8-11 CPS with tails. */
+	private void restartSpamTimer()
+	{
+		double cps = Gauss.within(random, 8, 11);
+		long interval = (long)(1e9 / cps);
+		long spread =
+			(long)(Gauss.spread(random, 40) * 1_000_000L);
+		spamNextNanos = System.nanoTime() + Math.max(50_000_000L,
+			interval + spread);
+	}
+
 	private boolean timerReady(LocalPlayer p)
 	{
 		if(timing.is(Timing.CPS))
 			return System.nanoTime() >= nextClickNanos;
-
 		if(p.getAttackStrengthScale(0.5F) * 100 < charge.value())
 		{
 			readyTicks = -1;
@@ -636,8 +673,12 @@ public final class TBot extends Module implements AutoAttacker
 			mc.gameMode.attack(p, target);
 			Compat.swing(!swing.is(Swing.SERVER), !swing.is(Swing.CLIENT));
 		}
-		restartTimer();
+		if(chargelessClick && timing.is(Timing.COOLDOWN))
+			restartSpamTimer();
+		else
+			restartTimer();
 		dropHolds();
+		chargelessClick = false;
 	}
 
 	private void dropHolds()

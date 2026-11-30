@@ -197,6 +197,13 @@ public final class AttributeSwap extends Module implements AttackAssist
 			+ " check (the start-of-tick item) but lands with the other"
 			+ " weapon's effects. Also on maces mid-dive.",
 		true)).visibleWhen(() -> smart() && spearReach.on());
+	private final Toggle chargeless = add(new Toggle("Ignore charge",
+		"While the swap-out is armed, attackers (TBot) don't wait for the"
+			+ " held spear's charge bar: the hit lands with the swapped weapon"
+			+ " and the swap resets the bar anyway. They click at their own"
+			+ " human rate instead. Off: normal charge gate.",
+		true)).visibleWhen(() -> smart() && spearReach.on()
+			&& spearSwapOut.on());
 	private final Toggle spearDive = add(new Toggle("Spear dive",
 		"Falling with a spear at long range: aim with the spear, hit with"
 			+ " the mace.",
@@ -458,6 +465,19 @@ public final class AttributeSwap extends Module implements AttackAssist
 		// still waits for the crosshair, but an ordinary click may take the
 		// stun instead of being blocked forever
 		return isEnabled() && stunFireAt >= 0 && shields.now() < stunFireAt;
+	}
+	
+	@Override
+	public boolean bypassesCharge(Entity target)
+	{
+		if(!isEnabled() || !smart() || !mayAct() || mc.player == null
+			|| !chargeless.on() || !swapOutArmed())
+			return false;
+		// the swap-out takes the hit tick alone: the hit lands with the
+		// swapped-in weapon and every swap resets the charge bar anyway,
+		// so waiting for the held spear's bar buys nothing. In a flying
+		// fight it hands the first hit to the other side.
+		return choose(target, Phase.HIT) >= 0;
 	}
 
 	// ------------------------------------------------------------- decision

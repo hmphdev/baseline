@@ -174,6 +174,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testSmartSharpness();
 				testSpearSwapOut("HIT");
 				testSpearSwapOut("AIM");
+				testSpearSwapOutFast();
 				return;
 			}
 			if("wtap".equals(System.getenv("BASELINE_ONLY")))
@@ -219,6 +220,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			{
 				testSpearSwapOut("HIT");
 				testSpearSwapOut("AIM");
+				testSpearSwapOutFast();
 			}
 			testEsp();
 			testThrowpot();
@@ -315,6 +317,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 					true);
 				testDive("While aiming: spear dive", "AIM", true);
 				testSpearSwapOut("HIT");
+				testSpearSwapOutFast();
 				testAimAssist();
 			}
 			if(only == null || only.contains("move"))
@@ -695,6 +698,7 @@ public final class BaselineClientTest implements FabricClientGameTest
 			choice(a, "Trigger", trigger);
 			set(a, "Spear reach", true);
 			set(a, "Spear swap-out", true);
+			set(a, "Ignore charge", false);
 		});
 		List<Float> hits = run(80, never(), true, true);
 		int spearWear = wear(0), swordWear = wear(1);
@@ -705,6 +709,37 @@ public final class BaselineClientTest implements FabricClientGameTest
 			+ "): spear reach, sword damage",
 			hits.size() >= 2 && boosted && spearWear == 0 && swordWear > 0,
 			hits + " wear spear " + spearWear + " sword " + swordWear);
+	}
+
+	/**
+	 * With "Ignore charge" the swap-out tells TBot to stop waiting for
+	 * the held spear's charge bar (the hit lands with the swapped weapon
+	 * and the swap resets the bar anyway), so it clicks like a human
+	 * spammer instead: far more hits land in the same window.
+	 */
+	private void testSpearSwapOutFast()
+	{
+		int gated = -1;
+		for(boolean ignoreCharge : new boolean[]{false, true})
+		{
+			arena("diamond_spear", "iron_sword[enchantments={sharpness:5}]");
+			spawnGolem(4.3);
+			defaults();
+			module(AttributeSwap.class, a -> {
+				set(a, "Spear reach", true);
+				set(a, "Spear swap-out", true);
+				set(a, "Ignore charge", ignoreCharge);
+			});
+			List<Float> hits = run(80, never(), true, true);
+			if(!ignoreCharge)
+				gated = hits.size();
+			else
+				pass("Spear swap-out ignores the spear's charge bar",
+					gated >= 0 && hits.size() >= Math.max(6, gated * 2)
+						&& hits.stream().allMatch(h -> h > 0.5),
+					"charge-gated " + gated + " hits, ignoring charge "
+						+ hits);
+		}
 	}
 
 	/** Result of one knockback: how far back it pushed, and if we jumped. */

@@ -36,4 +36,16 @@ public interface AttackAssist
 	{
 		return false;
 	}
+	
+	/**
+	 * A swing on this target barely uses the attack charge: the assist's
+	 * attack-tick swap lands the hit with another weapon (and every swap
+	 * resets the charge bar anyway - see AttributeSwap's spear
+	 * swap-out). True tells the attacker to stop waiting for the held
+	 * item's charge bar and click at its own human rate instead.
+	 */
+	default boolean bypassesCharge(Entity target)
+	{
+		return false;
+	}
 }
