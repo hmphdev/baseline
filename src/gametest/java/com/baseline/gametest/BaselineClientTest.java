@@ -297,6 +297,13 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testAimAssist();
 				return;
 			}
+			if("combo".equals(only))
+			{
+				testStunSlam();
+				testCombo(true);
+				testCombo(false);
+				return;
+			}
 			if("autototem".equals(only))
 			{
 				testAutoTotem();
@@ -564,11 +571,15 @@ public final class BaselineClientTest implements FabricClientGameTest
 				return;
 			axeHitsSeen++;
 			knockoutDone = true;
-			server.runOnServer(s -> {
-				Husk h = husk(s.getAllLevels().iterator().next());
-				if(h != null)
-					h.stopUsingItem();
-			});
+			if(server != null)
+				server.runOnServer(s -> {
+					Husk h = husk(s.getAllLevels().iterator().next());
+					if(h != null)
+						h.stopUsingItem();
+				});
+			else
+				cmd("data merge entity @e[type=husk,limit=1] "
+					+ "{ItemInUseDuration:0}");
 			cmd("playsound minecraft:item.shield.break hostile @a 0.5 "
 				+ huskY + " " + huskZ);
 		};
@@ -3371,18 +3382,19 @@ public final class BaselineClientTest implements FabricClientGameTest
 			+ "Health:200f,attributes:[{id:\"minecraft:max_health\",base:200}],"
 			+ "equipment:{offhand:{id:\"minecraft:shield\",count:1}}}");
 		ctx.waitTicks(5);
-		server.runOnServer(s -> {
-			for(var level : s.getAllLevels())
-				for(Entity e : level.getAllEntities())
-					if(e instanceof Husk h && h.isAlive())
-					{
-						h.setItemSlot(EquipmentSlot.OFFHAND,
-							new ItemStack(Items.SHIELD));
-						h.setYHeadRot(180);
-						h.setYBodyRot(180);
-						h.startUsingItem(InteractionHand.OFF_HAND);
-					}
-		});
+		if(server != null)
+			server.runOnServer(s -> {
+				for(var level : s.getAllLevels())
+					for(Entity e : level.getAllEntities())
+						if(e instanceof Husk h && h.isAlive())
+						{
+							h.setItemSlot(EquipmentSlot.OFFHAND,
+								new ItemStack(Items.SHIELD));
+							h.setYHeadRot(180);
+							h.setYBodyRot(180);
+							h.startUsingItem(InteractionHand.OFF_HAND);
+						}
+			});
 	}
 
 	/** Default "everything predictable" settings for both modules. */
