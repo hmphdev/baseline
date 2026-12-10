@@ -164,8 +164,9 @@ public final class TBot extends Module implements AutoAttacker
 		"Share of jumps that wait for the crit. The rest hit on the way up.",
 		85, 50, 95, 1).unit("%")).visibleWhen(critTiming::on);
 	private final Toggle smashTiming = add(new Toggle("Smash timing",
-		"With a mace (or a mace swap ready), hold the hit until just before"
-			+ " landing for the deepest smash.",
+		"With a mace (or a mace swap ready), hit as soon as the fall can"
+			+ " smash - skip the charge gate instead of waiting for a charged"
+			+ " bar, which would run the fall out.",
 		true));
 	private final Toggle shieldHold = add(new Toggle("Shield hold",
 		"Don't hit a raised shield unless an axe answer is ready.", true));
@@ -192,7 +193,6 @@ public final class TBot extends Module implements AutoAttacker
 
 	private static final int TARGET_GRACE_TICKS = 4;
 	private static final int MAX_CRIT_HOLD_TICKS = 14;
-	private static final int MAX_SMASH_HOLD_TICKS = 40;
 	private static final int MINING_COOLDOWN_TICKS = 6;
 
 	private final Random random = new Random();
@@ -218,7 +218,6 @@ public final class TBot extends Module implements AutoAttacker
 
 	private int critHold = -1;
 	private int critReact;
-	private int smashHold;
 
 	private boolean wasUsing;
 	private int useCooldown;
@@ -358,10 +357,6 @@ public final class TBot extends Module implements AutoAttacker
 			}
 		}
 
-		if(!urgent && smashTiming.on()
-			&& holdForSmash(p, target, assists))
-			return;
-		smashHold = 0;
 
 		if(!urgent && critTiming.on() && holdForCrit(p, target))
 			return;
@@ -572,32 +567,6 @@ public final class TBot extends Module implements AutoAttacker
 			|| assists.stream().anyMatch(a -> a.smashesOn(target));
 	}
 
-	private boolean holdForSmash(LocalPlayer p, Entity target,
-		List<AttackAssist> assists)
-	{
-		if(smashHold >= MAX_SMASH_HOLD_TICKS
-			|| !(target instanceof LivingEntity) || !canFallFreely(p))
-			return false;
-		boolean mace = Weapons.kind(p.getMainHandItem()) == Kind.MACE
-			|| assists.stream().anyMatch(a -> a.smashesOn(target));
-		if(!mace || Baseline.shields().wouldBlock(target, p))
-			return false;
-
-		Descent d = Descent.predict(p, MAX_SMASH_HOLD_TICKS - smashHold);
-		// hits happen before this tick's move: step 1 = last airborne hit
-		if(d.landingStep() == 1)
-			return false;
-		if(d.landingStep() > 0
-			&& p.fallDistance + d.extraFall() <= HitValue.SMASH_MIN_FALL)
-			return false;
-		double reach = Math.min(range.value(),
-			Weapons.reachWith(p, p.getMainHandItem())) - 0.1;
-		if(!Reach.stillInReachNextTick(p, target, reach))
-			return false;
-		smashHold++;
-		return true;
-	}
-
 	/** True while holding a rising jump hit for the falling crit window. */
 	private boolean holdForCrit(LocalPlayer p, Entity target)
 	{
@@ -684,7 +653,6 @@ public final class TBot extends Module implements AutoAttacker
 	private void dropHolds()
 	{
 		critHold = -1;
-		smashHold = 0;
 	}
 
 	private void resetTarget()
