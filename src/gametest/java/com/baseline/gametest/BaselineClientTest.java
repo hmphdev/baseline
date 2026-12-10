@@ -3438,6 +3438,8 @@ public final class BaselineClientTest implements FabricClientGameTest
 			set(a, "Swap-back delay", 1.0);
 			set(a, "Stun slam", false);
 			set(a, "Chance", 100.0);
+			set(a, "Lead", 1.0);
+			set(a, "Stun window", 10.0);
 			set(a, "Shield hold", 4.0);
 			set(a, "Retry spacing", 4.0);
 			set(a, "Paper mode", false);

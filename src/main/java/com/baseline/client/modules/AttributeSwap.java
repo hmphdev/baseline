@@ -140,7 +140,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final Toggle swapBack = add(new Toggle("Swap back",
 		"Return to the previous slot after the hit.", true));
 	private final Slider swapBackDelay = add(new Slider("Swap-back delay",
-		"Ticks before returning. A little random spread (bell curve) is added.", 1, 0, 20,
+		"Ticks before returning. A little random spread (bell curve) is added.", 2, 0, 20,
 		1).unit("t")).visibleWhen(swapBack::on);
 
 	private final Toggle shieldBreaker = add(new Toggle("Shield breaker",
@@ -157,22 +157,23 @@ public final class AttributeSwap extends Module implements AttackAssist
 		4, 0, 20, 1).unit("t"))
 		.visibleWhen(() -> smart() && shieldBreaker.on());
 	private final Toggle stunSlam = add(new Toggle("Stun slam",
-		"After knocking out a shield mid-fall, follow up with a mace hit"
-			+ " after a human reaction time.",
+		"After knocking out a shield mid-fall, follow up with a mace hit as"
+			+ " you come down on the target.",
 		false)).visibleWhen(() -> smart() && shieldBreaker.on());
 	private final Slider stunChance = add(new Slider("Chance",
 		"Chance to actually follow up with the mace. A combo that lands"
 			+ " every single time is the clearest macro signature.",
-		100, 0, 100, 1).unit("%"))
+		70, 0, 100, 1).unit("%"))
 		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
-	private final Slider stunDelay = add(new Slider("Reaction",
-		"Typical ticks before the mace follow-up. Spread by a bell curve;"
-			+ " a short fall shortens the wait instead of dropping the combo.",
-		5, 3, 30, 1).unit("t"))
+	private final Slider stunLead = add(new Slider("Lead",
+		"Fire the mace this many ticks before you reach the ground, with a"
+			+ " tick of bell spread. The fall is the clock, not the axe hit:"
+			+ " the gap after a knock-out changes with every dive.",
+		1, 0, 4, 1).unit("t"))
 		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
 	private final Slider stunWindow = add(new Slider("Stun window",
 		"Ticks after a knock-out during which the follow-up stays armed"
-			+ " (and the hit is forced to the mace). Caps the reaction.",
+			+ " (and the hit is forced to the mace).",
 		10, 2, 40, 1).unit("t"))
 		.visibleWhen(() -> smart() && shieldBreaker.on() && stunSlam.on());
 
@@ -247,7 +248,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private final WeaponGate weapons = new WeaponGate(
 		"Only swap while your weapon is one of the checked types.");
 
-	/** Fastest possible follow-up 1 tick after the knock-out. */
+	/** Follow-up must wait at least until the next tick. */
 	private static final int SLAM_MIN_TICKS = 1;
 	private static final int AIM_HOLD_TICKS = 4;
 	private static final int AIM_STABLE_TICKS = 2;
@@ -267,7 +268,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private long breakTick = Long.MIN_VALUE, breakRest;
 
 	private Entity stunTarget;
-	private long stunFireAt = -1, stunWindowEnd = -1;
+	private long stunArmedAt = -1, stunWindowEnd = -1;
 	private boolean firingFinisher;
 
 	public AttributeSwap()
@@ -318,7 +319,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 			return;
 		// an ordinary click on the stun target takes the finisher's place
 		// (clear after choosing, so this click still lands with the mace)
-		boolean stunHit = stunFireAt >= 0 && target == stunTarget;
+		boolean stunHit = stunArmedAt >= 0 && target == stunTarget;
 		// dives stay same-tick in every trigger mode: a pre-swap would reset
 		// the charge mid-fall and the smash would land on a cold mace. Same
 		// for the spear swap-out: swapping out while aiming would drop the
@@ -370,7 +371,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	{
 		if(!isEnabled() || !smart() || trigger.is(Trigger.HIT) || !mayAct())
 			return;
-		if(stunFireAt >= 0 || diving())
+		if(stunArmedAt >= 0 || diving())
 			return;
 		aimHoldUntil = shields.now() + AIM_HOLD_TICKS;
 
@@ -425,7 +426,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 		if(swappedSlot >= 0 && selected() != swappedSlot)
 			clearSwap();
 
-		if(swappedSlot < 0 || stunFireAt >= 0)
+		if(swappedSlot < 0 || stunArmedAt >= 0)
 			return;
 		long now = shields.now();
 		if(now >= returnAt && now >= aimHoldUntil)
@@ -461,10 +462,10 @@ public final class AttributeSwap extends Module implements AttackAssist
 	@Override
 	public boolean holdsNextSwing()
 	{
-		// hold only until the drawn reaction is up: after that the finisher
-		// still waits for the crosshair, but an ordinary click may take the
-		// stun instead of being blocked forever
-		return isEnabled() && stunFireAt >= 0 && shields.now() < stunFireAt;
+		// hold while the follow-up is armed: an ordinary click on the stun
+		// target may still take its place once the fire step arrives, but
+		// never before (it would land with the wrong weapon)
+		return isEnabled() && stunArmedAt >= 0 && shields.now() < stunWindowEnd;
 	}
 	
 	@Override
@@ -502,7 +503,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 		Kind held = Weapons.kind(p.getMainHandItem());
 
 		if(phase == Phase.HIT && falling && stunTarget == target
-			&& shields.now() < stunWindowEnd)
+			&& stunArmedAt >= 0 && shields.now() < stunWindowEnd)
 			return bestMace(target);
 
 		// aim with the spear's reach, land the hit with the mace
@@ -744,7 +745,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 
 	private void maybeArmStun(Entity target)
 	{
-		if(!stunSlam.on() || stunFireAt >= 0
+		if(!stunSlam.on() || stunArmedAt >= 0
 			|| mc.player.fallDistance <= HitValue.SMASH_MIN_FALL
 			|| bestMace(target) < 0)
 			return;
@@ -753,61 +754,63 @@ public final class AttributeSwap extends Module implements AttackAssist
 		if(random.nextInt(100) >= stunChance.intValue())
 			return;
 		long now = shields.now();
-		int window = stunWindow.intValue();
-		// The follow-up has to be airborne and still armed, so the fall
-		// itself is the deadline. One tick of margin keeps the server's
+		// The follow-up has to stay airborne for the whole lead, and the
+		// fall itself is the deadline. One tick of margin keeps the server's
 		// view of the fall (roughly half a round trip behind) smashing.
-		Descent d = Descent.predict(mc.player, window + 1);
-		int latest = window - 1;
-		if(d.landingStep() > 0)
-			latest = Math.min(latest, d.landingStep() - 1);
-		// A short fall must go early rather than be dropped: a late axe hit
-		// can leave only a tick or two, and whiffing is not better than a
-		// fast combo. A long fall keeps the bell around the Reaction.
-		if(latest < SLAM_MIN_TICKS)
+		Descent d = Descent.predict(mc.player, stunWindow.intValue() + 1);
+		// A fall that is about to end either way leaves nothing to lead;
+		// drop the combo rather than smash into the ground.
+		if(d.landingStep() > 0 && d.landingStep() <= SLAM_MIN_TICKS)
 			return;
-		// A bell around the wanted reaction, truncated to the fall. The
-		// margin to the deadline varies per dive, so the gap the server
-		// sees never repeats exactly. The axe hit, swap and mace swing
-		// still go out in order on one connection: only the wait is human.
-		int mean = Math.min(stunDelay.intValue(), latest);
-		int delay = (int)Math.round(Gauss.between(random, mean, 1.5,
-			SLAM_MIN_TICKS, latest));
 		stunTarget = target;
-		stunFireAt = now + delay;
-		stunWindowEnd = now + window;
+		stunArmedAt = now;
+		stunWindowEnd = now + stunWindow.intValue();
 	}
 
 	private void fireFinisherIfDue()
 	{
-		if(stunFireAt < 0 || shields.now() < stunFireAt)
+		if(stunArmedAt < 0)
 			return;
 		Entity target = stunTarget;
 		LocalPlayer p = mc.player;
 		if(p == null || target == null || !target.isAlive()
 			|| Compat.screen() != null || !mayAct()
-			|| p.fallDistance <= HitValue.SMASH_MIN_FALL)
+			|| p.fallDistance <= HitValue.SMASH_MIN_FALL
+			|| p.onGround())
 		{
-			stunFireAt = -1;
 			clearStun();
 			return;
 		}
 		int mace = bestMace(target);
 		if(mace < 0)
 		{
-			stunFireAt = -1;
 			clearStun();
 			return;
 		}
+		// The fall is the clock. Each tick while armed, the lead is drawn
+		// anew (a tick of bell spread around the setting) and compared
+		// against the predicted landing: fire when the ticks left to the
+		// ground fall at or under it. The gap after the axe hit is whatever
+		// the dive's geometry left — it is not a function of the knock-out,
+		// so no two dives repeat the same interval. A landing that is not
+		// yet in sight (step 0) means the dive is still high: keep waiting,
+		// or the mace would go out right after the axe.
+		Descent d = Descent.predict(p, stunLead.intValue() + 2);
+		if(d.landingStep() <= 0)
+			return;
+		int lead = (int)Math.round(Gauss.between(random,
+			stunLead.intValue(), 1, SLAM_MIN_TICKS,
+			stunLead.intValue() + 2));
+		if(d.landingStep() > lead)
+			return;
 		// like Vape, only hit what the crosshair is actually on; the
 		// vanilla click path below checks the item's range as well. A
 		// human holds the click until the crosshair is on the target, so
 		// keep waiting (the fall and stun window still bound it) instead
-		// of giving the combo up when the drawn reaction lands early.
+		// of giving the combo up when the crosshair is briefly off.
 		if(!crosshairOn(target))
 			return;
 
-		stunFireAt = -1;
 		select(mace);
 		if(selected() != mace)
 			return;
@@ -918,7 +921,7 @@ public final class AttributeSwap extends Module implements AttackAssist
 	private void clearStun()
 	{
 		stunTarget = null;
-		stunFireAt = -1;
+		stunArmedAt = -1;
 		stunWindowEnd = -1;
 	}
 }
