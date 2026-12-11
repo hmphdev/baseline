@@ -465,7 +465,10 @@ jobs:
         run: |
           git clone --depth 1 "${HAL_REPO:-https://github.com/hmphdev/hal-ac.git}" hal \
             --branch "${HAL_REF:-main}"
-          (cd hal && ./gradlew shadowJar --console=plain -q)
+          # HAL compiles with a Java 21 toolchain; run Gradle itself on 21 too,
+          # or the Kotlin script compiler trips over the Java 25 version string.
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"
+          (cd hal && ./gradlew shadowJar --console=plain --no-daemon)
           ls -la hal/build/libs/HAL-AC.jar
       - name: Start Paper with HAL AC
         run: |
@@ -583,7 +586,10 @@ jobs:
         run: |
           git clone --depth 1 "${HAL_REPO:-https://github.com/hmphdev/hal-ac.git}" hal \
             --branch "${HAL_REF:-main}"
-          (cd hal && ./gradlew shadowJar --console=plain -q)
+          # HAL compiles with a Java 21 toolchain; run Gradle itself on 21 too,
+          # or the Kotlin script compiler trips over the Java 25 version string.
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"
+          (cd hal && ./gradlew shadowJar --console=plain --no-daemon)
       - name: Start Paper with HAL AC
         run: |
           mkdir -p server/plugins
