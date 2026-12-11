@@ -297,6 +297,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 				testLegit();
 				return;
 			}
+			if("reach".equals(only))
+			{
+				testReach();
+				return;
+			}
 			if("aim".equals(only))
 			{
 				testAimAssist();
@@ -1038,6 +1043,79 @@ public final class BaselineClientTest implements FabricClientGameTest
 				+ pitch());
 
 		module(AimAssist.class, m -> m.setEnabled(false));
+	}
+
+	/**
+	 * Reach adversary: raw attack packets at a target beyond vanilla reach,
+	 * bypassing the client's own pick entirely — exactly what a reach module
+	 * does. The server still applies the damage (it trusts the client's
+	 * distance), so the anticheat is the only thing that can see it.
+	 * BASELINE_ONLY=reach.
+	 */
+	private void testReach()
+	{
+		allModulesOff();
+		arena("diamond_sword");
+		cmd("effect give @a resistance infinite 255 true");
+		// Iron golem: 1.4 wide. Face at 3.9 - 0.7 - 0.5(player x offset) = ~2.7?
+		// Place it so the *hitbox face* is 3.3 from the eyes: beyond vanilla 3.0,
+		// inside the band a reach cheat uses.
+		spawnGolem(4.1);
+		ctx.waitTicks(5);
+		IronGolem g = golem();
+		double face = ctx.computeOnClient(mc -> mc.player.position()
+			.distanceTo(g.position())) - 0.7;
+		log("reach: golem face at " + face);
+
+		// Phase 1 — cheat: 10 raw attacks from here.
+		int before = golemHealth(g);
+		for(int i = 0; i < 10; i++)
+		{
+			ctx.runOnClient(mc -> mc.player.connection.send(
+				net.minecraft.network.protocol.game.ServerboundInteractPacket
+					.createAttackPacket(g, false)));
+			ctx.waitTicks(2);
+		}
+		ctx.waitTicks(10);
+		int after = golemHealth(g);
+		boolean landed = after < before;
+		pass("Reach: server accepted hits past 3.0 (damage landed)",
+			landed, before + " -> " + after);
+
+		// Phase 2 — control: walk into legal range and hit normally. These must
+		// not add flags; if they do, the test's geometry is wrong, not the AC.
+		cmd("tp @a 0.5 -60 2.6 180 0");
+		ctx.waitTicks(15);
+		for(int i = 0; i < 6; i++)
+		{
+			ctx.runOnClient(mc -> {
+				mc.options.keyAttack.setDown(true);
+				mc.options.keyAttack.setDown(false);
+			});
+			ctx.waitTicks(3);
+		}
+		ctx.waitTicks(10);
+		double legal = ctx.computeOnClient(mc -> mc.player.position()
+			.distanceTo(g.position())) - 0.7;
+		pass("Reach: control hits were inside vanilla range", legal < 3.0,
+			"face " + legal);
+		allModulesOff();
+	}
+
+	private IronGolem golem()
+	{
+		return ctx.computeOnClient(mc -> mc.level.getEntitiesOfClass(
+			IronGolem.class, mc.player.getBoundingBox().inflate(16))
+			.stream().findFirst().orElse(null));
+	}
+
+	private int golemHealth(Entity g)
+	{
+		Float h = ctx.computeOnClient(mc -> {
+			Entity e = mc.level.getEntity(g.getId());
+			return (Float)(e instanceof LivingEntity l ? Float.valueOf(l.getHealth()) : null);
+		});
+		return h == null ? -1 : Math.round(h);
 	}
 
 	/**

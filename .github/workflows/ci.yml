@@ -514,6 +514,16 @@ jobs:
           BASELINE_FPS: '15'
           GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
         run: ./scripts/test-all.sh || true
+      - name: Reach against HAL
+        env:
+          BASELINE_SERVER: 127.0.0.1:25565
+          BASELINE_RCON_PASSWORD: test
+          BASELINE_ONLY: reach
+          VERSIONS: 1.21.11
+          JOBS: '1'
+          BASELINE_FPS: '15'
+          GRADLE_ARGS: -Dorg.gradle.jvmargs=-Xmx2g
+        run: ./scripts/test-all.sh || true
       - name: Report HAL flags
         if: always()
         run: |
@@ -527,6 +537,13 @@ jobs:
           else
             echo "::warning::HAL produced no flags for this adversary; it may be a coverage gap rather than a pass"
             echo none > hal-flags.txt
+          fi
+          # Reach is implemented and has a dedicated adversary: it MUST flag.
+          if grep -qE '\[HAL ›\] .* failed Reach' server/logs/latest.log; then
+            echo "Reach: flagged"
+          else
+            echo "::error::Reach did not flag a client hitting past 3.0"
+            exit 1
           fi
       - name: Upload results and logs
         if: always()
