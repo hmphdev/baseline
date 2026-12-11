@@ -463,8 +463,8 @@ jobs:
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
       - name: Build HAL AC (pinned ref)
         run: |
-          git clone --depth 1 "${HAL_REPO:-https://github.com/hmphdev/hal-ac.git}" hal \
-            --branch "${HAL_REF:-main}"
+          # gh is pre-authenticated on the runner; works for public or private repos
+          gh repo clone "${HAL_REPO:-hmphdev/hal-ac}" hal -- --depth 1 --branch "${HAL_REF:-main}"
           # HAL compiles with a Java 21 toolchain; run Gradle itself on 21 too,
           # or the Kotlin script compiler trips over the Java 25 version string.
           export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"
@@ -584,8 +584,8 @@ jobs:
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
       - name: Build HAL AC (pinned ref)
         run: |
-          git clone --depth 1 "${HAL_REPO:-https://github.com/hmphdev/hal-ac.git}" hal \
-            --branch "${HAL_REF:-main}"
+          # gh is pre-authenticated on the runner; works for public or private repos
+          gh repo clone "${HAL_REPO:-hmphdev/hal-ac}" hal -- --depth 1 --branch "${HAL_REF:-main}"
           # HAL compiles with a Java 21 toolchain; run Gradle itself on 21 too,
           # or the Kotlin script compiler trips over the Java 25 version string.
           export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"
