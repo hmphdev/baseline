@@ -292,6 +292,11 @@ public final class BaselineClientTest implements FabricClientGameTest
 			ctx.waitTicks(20);
 			
 			String only = System.getenv("BASELINE_ONLY");
+			if("legit".equals(only))
+			{
+				testLegit();
+				return;
+			}
 			if("aim".equals(only))
 			{
 				testAimAssist();
@@ -1033,6 +1038,85 @@ public final class BaselineClientTest implements FabricClientGameTest
 				+ pitch());
 
 		module(AimAssist.class, m -> m.setEnabled(false));
+	}
+
+	/**
+	 * A legitimate client: every module off, then the things a real player does
+	 * in a fight — walk, sprint, jump-strafe, turn, swing at a target, take a
+	 * hit. An anticheat must stay silent for all of it; this is the false
+	 * positive side of the CI (BASELINE_ONLY=legit).
+	 */
+	private void testLegit()
+	{
+		allModulesOff();
+		arena("diamond_sword");
+		cmd("effect give @a resistance infinite 255 true");
+		cmd("summon zombie 0.5 -60 3.2 {NoAI:1b,Rotation:[180f,0f],"
+			+ "PersistenceRequired:1b}");
+		ctx.waitTicks(10);
+
+		// walk forward, then sprint-jump, then stop: plain movement
+		ctx.runOnClient(mc -> mc.options.keyUp.setDown(true));
+		ctx.waitTicks(30);
+		ctx.runOnClient(mc -> mc.options.keyJump.setDown(true));
+		ctx.runOnClient(mc -> mc.options.keySprint.setDown(true));
+		ctx.waitTicks(20);
+		ctx.runOnClient(mc -> {
+			mc.options.keyJump.setDown(false);
+			mc.options.keySprint.setDown(false);
+		});
+		ctx.waitTicks(20);
+		ctx.runOnClient(mc -> mc.options.keyUp.setDown(false));
+		pass("Legit: walked, sprinted and jumped", true, "movement");
+
+		// strafe left and right while turning: the classic PvP pattern
+		ctx.runOnClient(mc -> mc.options.keyLeft.setDown(true));
+		for(float y = 0; y < 90; y += 5)
+		{
+			yawAt(y);
+			ctx.waitTicks(2);
+		}
+		ctx.runOnClient(mc -> mc.options.keyLeft.setDown(false));
+		ctx.runOnClient(mc -> mc.options.keyRight.setDown(true));
+		for(float y = 90; y > -90; y -= 5)
+		{
+			yawAt(y);
+			ctx.waitTicks(2);
+		}
+		ctx.runOnClient(mc -> mc.options.keyRight.setDown(false));
+		pass("Legit: strafed while turning", true, "movement");
+
+		// look at the zombie and hit it with vanilla timing: about 10 cps with
+		// human-looking gaps, while walking backwards away from it
+		yawAt(180);
+		ctx.runOnClient(mc -> mc.options.keyDown.setDown(true));
+		for(int i = 0; i < 12; i++)
+		{
+			ctx.runOnClient(mc -> mc.options.keyAttack.setDown(true));
+			ctx.waitTicks(1);
+			ctx.runOnClient(mc -> mc.options.keyAttack.setDown(false));
+			ctx.waitTicks(i % 3 == 0 ? 3 : 2);
+		}
+		ctx.runOnClient(mc -> mc.options.keyDown.setDown(false));
+		pass("Legit: attacked with vanilla timing", true, "combat");
+
+		// take a knockback hit while turning
+		cmd("execute as @p at @s run summon zombie ^0.5 ^ ^1 {NoAI:1b,"
+			+ "PersistenceRequired:1b}");
+		ctx.waitTicks(5);
+		cmd("execute as @e[type=zombie,limit=1,sort=nearest] at @s run "
+			+ "damage @p 2");
+		yawAt(45);
+		ctx.waitTicks(20);
+		pass("Legit: took a hit while turning", true, "combat");
+
+		allModulesOff();
+	}
+
+	private void allModulesOff()
+	{
+		ctx.runOnClient(mc -> Baseline.modules().all()
+			.forEach(m -> m.setEnabled(false)));
 	}
 
 	private void testAutoTotem()
