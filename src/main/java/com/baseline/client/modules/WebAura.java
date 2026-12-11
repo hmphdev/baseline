@@ -22,6 +22,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -99,6 +100,11 @@ public final class WebAura extends Module
 	private int hitId = -1;
 	private long hitTick = -100;
 
+	/** Why the last tick did not click, shown in the HUD; null = armed. */
+	private volatile String reason;
+	/** Why trapsTarget found no trap, or null when it did. */
+	private String trapsWhy;
+
 	/** How long a hit target's knockback is followed. */
 	private static final int HIT_WINDOW = 12;
 
@@ -107,6 +113,14 @@ public final class WebAura extends Module
 		super("WebAura", "Webs targets where your crosshair already points.",
 			Category.COMBAT);
 		filter.settings().forEach(this::add);
+	}
+
+	@Override
+	public String suffix()
+	{
+		// why nothing is happening, so a server that changed something shows
+		// up as a word next to the module name instead of silence
+		return reason;
 	}
 
 	@Override
@@ -138,28 +152,57 @@ public final class WebAura extends Module
 		if(p == null || mc.gameMode == null || mc.level == null)
 			return;
 		swapBackIfDue(p);
-		if(tick < nextPlace || !mayAct(p))
+		if(tick < nextPlace)
+		{
+			reason = "wait " + (nextPlace - tick) + "t";
 			return;
+		}
+		if(!mayAct(p))
+		{
+			reason = busyWhy(p);
+			return;
+		}
 
 		if(!(mc.hitResult instanceof BlockHitResult hit)
 			|| hit.getType() != HitResult.Type.BLOCK || hit.isInside())
+		{
+			reason = "not aiming at a block";
 			return;
+		}
 		int slot = webSlot(p);
 		if(slot < 0)
+		{
+			reason = "no web in hotbar";
 			return;
+		}
 
 		ItemStack web = p.getInventory().getItem(slot);
 		BlockPlaceContext ctx =
 			new BlockPlaceContext(p, InteractionHand.MAIN_HAND, web, hit);
 		BlockPos cell = ctx.getClickedPos();
-		if(!ctx.canPlace() || !trapsTarget(p, cell))
+		if(!ctx.canPlace())
+		{
+			reason = "spot not placeable";
 			return;
+		}
+		if(!trapsTarget(p, cell))
+		{
+			reason = trapsWhy;
+			return;
+		}
 		if(avoidSelf.on() && selfArea(p).intersects(new AABB(cell)))
+		{
+			reason = "cell too close to self";
 			return;
+		}
 		if(!reachable(p, hit))
+		{
+			reason = "click not movement-safe";
 			return;
+		}
 
 		place(p, slot, hit);
+		reason = null;
 	}
 
 	private boolean mayAct(LocalPlayer p)
@@ -168,6 +211,26 @@ public final class WebAura extends Module
 			&& !mc.gameMode.isDestroying() && !TickActions.attacked()
 			&& !TickActions.placed() && !mc.options.keyUse.isDown()
 			&& !Baseline.modules().get(AttributeSwap.class).isMidSwap();
+	}
+
+	/** The first thing keeping this tick from clicking, for the HUD. */
+	private String busyWhy(LocalPlayer p)
+	{
+		if(Compat.screen() != null)
+			return "screen open";
+		if(p.isUsingItem())
+			return "using an item";
+		if(mc.gameMode.isDestroying())
+			return "mining";
+		if(TickActions.attacked())
+			return "attacked this tick";
+		if(TickActions.placed())
+			return "placed this tick";
+		if(mc.options.keyUse.isDown())
+			return "use key held";
+		if(Baseline.modules().get(AttributeSwap.class).isMidSwap())
+			return "mid item swap";
+		return "busy";
 	}
 
 	private int webSlot(LocalPlayer p)
@@ -256,16 +319,37 @@ public final class WebAura extends Module
 	{
 		int lead = leadTicks(Reach.pingMs());
 		AABB area = p.getBoundingBox().inflate(12);
+		String playerWhy = null;
+		boolean allowed = false, eligible = false;
 		for(Entity e : mc.level.getEntities(p, area))
 		{
-			if(!(e instanceof LivingEntity) || !filter.allows(e))
+			if(!(e instanceof LivingEntity))
 				continue;
+			String why = filter.rejection(e);
+			if(why != null)
+			{
+				// remember why the first PLAYER was rejected: on a practice
+				// server that is the interesting answer ("same team",
+				// "tab list", ...), mobs are noise
+				if(e instanceof Player && playerWhy == null)
+					playerWhy = why;
+				continue;
+			}
+			allowed = true;
 			boolean knocked = knocked(e);
 			if(groundOnly.on() && !knocked && !standing(e))
 				continue;
+			eligible = true;
 			if(knocked ? pinnedIn(e, cell, lead) : inPath(e, cell, lead))
+			{
+				trapsWhy = null;
 				return true;
+			}
 		}
+		trapsWhy = !allowed
+			? "no valid target" + (playerWhy == null ? "" : ": " + playerWhy)
+			: !eligible ? "target in the air"
+				: "target not in that cell";
 		return false;
 	}
 
@@ -358,8 +442,12 @@ public final class WebAura extends Module
 		if(kbMotion == null || tick - kbTick > HIT_WINDOW)
 			return seen;
 		Vec3 v = kbMotion;
+		// a target that has since landed slides to a stop with ground
+		// friction, far faster than air drag
+		boolean ground = standing(e);
 		for(long k = tick - kbTick - INTERP_LAG; k > 0; k--)
-			v = new Vec3(v.x * 0.91, (v.y - 0.08) * 0.98, v.z * 0.91);
+			v = ground ? new Vec3(v.x * 0.546, 0, v.z * 0.546)
+				: new Vec3(v.x * 0.91, (v.y - 0.08) * 0.98, v.z * 0.91);
 		return v;
 	}
 
@@ -376,6 +464,9 @@ public final class WebAura extends Module
 		int from = Math.max(0, lead - 1);
 		for(int t = 1; t <= 20; t++)
 		{
+			// vanilla tick order: gravity ages the velocity before the box
+			// moves with it; drag (air or ground) is applied after the move
+			v = new Vec3(v.x, (v.y - 0.08) * 0.98, v.z);
 			Vec3 moved = Entity.collideBoundingBox(e, v, box, mc.level,
 				java.util.List.of());
 			box = box.move(moved);
@@ -389,8 +480,8 @@ public final class WebAura extends Module
 			if(t >= from && t <= from + 2 && covers(box, cell))
 				return true;
 			double drag = ground ? 0.546 : 0.91;
-			v = new Vec3(wallX ? 0 : v.x * drag,
-				ground ? 0 : (v.y - 0.08) * 0.98, wallZ ? 0 : v.z * drag);
+			v = new Vec3(wallX ? 0 : v.x * drag, ground ? 0 : v.y,
+				wallZ ? 0 : v.z * drag);
 			if(ground && v.horizontalDistanceSqr() < 1e-5)
 				break;
 		}
